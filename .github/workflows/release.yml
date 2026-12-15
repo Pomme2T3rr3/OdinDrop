@@ -43,7 +43,7 @@ jobs:
           [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Join-Path $PWD 'app/README.md'), 'README-app.md') | Out-Null
           $pt = Join-Path $PWD '.tools/platform-tools'
           [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Join-Path $pt 'adb.exe'), '.tools/platform-tools/adb.exe') | Out-Null
-          foreach ($f in 'AdbWinApi.dll','AdbWinUsbApi.dll','fastboot.exe') {
+          foreach ($f in 'AdbWinApi.dll','AdbWinUsbApi.dll') {
             $p = Join-Path $pt $f
             if (Test-Path $p) { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $p, ".tools/platform-tools/$f") | Out-Null }
           }
@@ -78,6 +78,7 @@ jobs:
         with:
           name: OdinDrop-${{ matrix.name }}
           path: OdinDrop-${{ matrix.name }}.tar.gz
+           if-no-files-found: error
 
   # ---------------------------------------------------------------- Android (apk debug)
   android:
@@ -113,6 +114,7 @@ jobs:
         with:
           name: OdinDrop-android
           path: OdinDrop-android-debug.apk
+           if-no-files-found: error
 
   # ---------------------------------------------------------------- Release
   release:
@@ -123,6 +125,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
+          path: dist
+      - name: Liste des fichiers
+        run: ls -lR dist
       - name: Notes de version
         run: |
           cat > notes.md <<'EOF'
@@ -141,7 +146,7 @@ jobs:
           prerelease: true
           generate_release_notes: true
           files: |
-            OdinDrop-windows-x64.zip
-            OdinDrop-linux.tar.gz
-            OdinDrop-macos.tar.gz
-            OdinDrop-android-debug.apk
+            dist/OdinDrop-windows-x64.zip
+            dist/OdinDrop-linux.tar.gz
+            dist/OdinDrop-macos.tar.gz
+            dist/OdinDrop-android-debug.apk
