@@ -35,6 +35,7 @@ jobs:
         run: |
           Get-ChildItem out/win | Format-Table Name, Length
           Compress-Archive -Path out/win/OdinDrop.exe -DestinationPath OdinDrop-windows-x64.zip
+          # upload-artifact (v4) cherche dans le workspace : on y copie l'archive finale (apres ajout de adb)
           # ajoute adb + readme a l'archive (Compress-Archive ignore les dossiers caches)
           $zip = Join-Path $PWD 'OdinDrop-windows-x64.zip'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -48,7 +49,13 @@ jobs:
             if (Test-Path $p) { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $p, ".tools/platform-tools/$f") | Out-Null }
           }
           $z.Dispose()
-          Get-Item $zip | Format-Table Name, Length
+          Copy-Item $zip (Join-Path $env:GITHUB_WORKSPACE 'OdinDrop-windows-x64.zip') -Force
+          Get-Item (Join-Path $env:GITHUB_WORKSPACE 'OdinDrop-windows-x64.zip') | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OdinDrop-windows
+          path: OdinDrop-windows-x64.zip
+          if-no-files-found: error
 
   # ---------------------------------------------------------------- Linux + macOS (outils shell)
   unix:
