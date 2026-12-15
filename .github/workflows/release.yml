@@ -78,7 +78,7 @@ jobs:
         with:
           name: OdinDrop-${{ matrix.name }}
           path: OdinDrop-${{ matrix.name }}.tar.gz
-           if-no-files-found: error
+          if-no-files-found: error
 
   # ---------------------------------------------------------------- Android (apk debug)
   android:
@@ -114,7 +114,7 @@ jobs:
         with:
           name: OdinDrop-android
           path: OdinDrop-android-debug.apk
-           if-no-files-found: error
+          if-no-files-found: error
 
   # ---------------------------------------------------------------- Release
   release:
