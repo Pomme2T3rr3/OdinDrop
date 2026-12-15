@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="scripts\*.ps1" LogicalName="OdinDrop.app.scripts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="scripts\*.py" LogicalName="OdinDrop.app.scripts.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

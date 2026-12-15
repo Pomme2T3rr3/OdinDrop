@@ -25,6 +25,15 @@ EXT = {".nsp", ".xci", ".iso", ".wbfs", ".rvz", ".gcm", ".gcz", ".wad", ".cso", 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOTS_FILE = os.path.join(HERE, "rom-roots.txt")
 
+# Sous pythonw (sans console), stdout/stderr valent None : chaque print() leverait une exception.
+# On redirige vers un fichier log (meme dossier que le script).
+if sys.stdout is None or sys.stderr is None:
+    _log = open(os.path.join(HERE, "odin-pc-server.log"), "a", encoding="utf-8", buffering=1)
+    if sys.stdout is None:
+        sys.stdout = _log
+    if sys.stderr is None:
+        sys.stderr = _log
+
 
 def load_roots(cli_roots):
     roots = []
