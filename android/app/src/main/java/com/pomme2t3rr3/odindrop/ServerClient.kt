@@ -24,7 +24,7 @@ class ServerClient(val ip: String, val port: Int) {
     @Volatile var timeoutMs: Int = 5000
 
     data class Info(val ip: String, val port: Int, val dest: String, val free: Long, val files: Int, val running: Boolean)
-    data class RemoteEntry(val name: String, val size: Long, val count: Int, val dir: Boolean)
+    data class RemoteEntry(val name: String, val size: Long, val count: Int, val dir: Boolean, val kind: String = "")
 
     private fun get(path: String): String {
         Socket(ip, port).use { s ->
@@ -53,9 +53,10 @@ class ServerClient(val ip: String, val port: Int) {
         val json = get("/files")
         val list = ArrayList<RemoteEntry>()
         // JSON tolerant : espaces apres ':' et ':' variables selon le serveur (app Android ou serveur PC Python)
-        val re = Regex("\\{\\s*\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*,\\s*\"size\"\\s*:\\s*(\\d+)\\s*,\\s*\"count\"\\s*:\\s*(\\d+)\\s*,\\s*\"dir\"\\s*:\\s*(true|false)\\s*\\}")
+        val re = Regex("\\{\\s*\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*,\\s*\"size\"\\s*:\\s*(\\d+)\\s*,\\s*\"count\"\\s*:\\s*(\\d+)\\s*,\\s*\"dir\"\\s*:\\s*(true|false)(?:\\s*,\\s*\"kind\"\\s*:\\s*\"([^\"]*)\")?\\s*\\}")
         for (m in re.findAll(json)) {
-            list.add(RemoteEntry(m.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\"), m.groupValues[2].toLong(), m.groupValues[3].toInt(), m.groupValues[4] == "true"))
+            val k = if (m.groupValues.size > 5) m.groupValues[5] else ""
+            list.add(RemoteEntry(m.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\"), m.groupValues[2].toLong(), m.groupValues[3].toInt(), m.groupValues[4] == "true", k))
         }
         return list
     }

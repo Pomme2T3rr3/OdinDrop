@@ -21,17 +21,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $adb = Join-Path $root '.tools\platform-tools\adb.exe'
-if (-not (Test-Path -LiteralPath $adb)) {
-    $cand = @(
-        (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'),
-        (Join-Path $env:ProgramFiles 'platform-tools\adb.exe')
-    )
-    foreach ($p in $cand) { if (Test-Path -LiteralPath $p) { $adb = $p; break } }
-    if (-not (Test-Path -LiteralPath $adb)) {
-        $sysAdb = Get-Command adb -ErrorAction SilentlyContinue
-        if ($sysAdb) { $adb = $sysAdb.Source }
-    }
-}
+if (-not (Test-Path -LiteralPath $adb)) { $sysAdb = Get-Command adb -ErrorAction SilentlyContinue ; if ($sysAdb) { $adb = $sysAdb.Source } }
 $script:adbExit = 0
 
 function Invoke-Adb {

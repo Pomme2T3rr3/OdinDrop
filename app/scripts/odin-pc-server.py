@@ -21,7 +21,6 @@ import sys
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-EXT = {".nsp", ".xci", ".iso", ".wbfs", ".rvz", ".gcm", ".gcz", ".wad", ".cso", ".chd", ".zip", ".7z"}
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOTS_FILE = os.path.join(HERE, "rom-roots.txt")
 
@@ -85,42 +84,51 @@ def game_entry(path):
     return {"name": name, "size": total, "count": count, "dir": True}
 
 
+EXT = {".nsp", ".xci", ".iso", ".wbfs", ".rvz", ".gcm", ".gcz", ".wad", ".cso", ".chd",
+       ".nds", ".n64", ".z64", ".v64", ".gba", ".gbc", ".gb", ".nes", ".sfc", ".smc",
+       ".psp", ".pbp", ".nup", ".zip", ".7z", ".rar"}
+
+
+def is_game_dir(path):
+    """Dossier-jeu (Switch decompresse) : contient romfs / exefs / control."""
+    return any(os.path.isdir(os.path.join(path, d)) for d in ("romfs", "exefs", "control"))
+
+
 def list_games(roots):
+    """Parcours RECURSIF : un jeu = un dossier romfs/exefs, ou un fichier d'extension ROM.
+    Les dossiers conteneurs (ROMs, Wii, PSP, N64...) sont explores mais jamais listes."""
     games, seen = [], set()
     for root in roots:
         if not os.path.isdir(root):
             continue
-        try:
-            names = sorted(os.listdir(root), key=lambda s: s.lower())
-        except OSError:
-            continue
-        for n in names:
-            p = os.path.join(root, n)
-            if os.path.isdir(p):
-                # un sous-dossier contenant romfs/exefs ou une rom : c'est un jeu
-                has_game = os.path.isdir(os.path.join(p, "romfs")) or os.path.isdir(os.path.join(p, "exefs"))
-                if not has_game:
+        for dirpath, dirnames, filenames in os.walk(root):
+            # dossiers-jeux : on les ajoute et on ne descend pas dedans
+            keep = []
+            for d in dirnames:
+                full = os.path.join(dirpath, d)
+                if is_game_dir(full):
+                    if d not in seen:
+                        seen.add(d)
+                        e = game_entry(full)
+                        if e:
+                            e["kind"] = "romfs"
+                            games.append(e)
+                else:
+                    keep.append(d)
+            dirnames[:] = keep
+            # fichiers ROM de ce niveau
+            for fn in filenames:
+                ext = os.path.splitext(fn)[1].lower()
+                if ext in EXT and fn not in seen:
+                    seen.add(fn)
+                    full = os.path.join(dirpath, fn)
                     try:
-                        for sub in os.listdir(p):
-                            if os.path.isdir(os.path.join(p, sub)) and (
-                                os.path.isdir(os.path.join(p, sub, "romfs")) or os.path.isdir(os.path.join(p, sub, "exefs"))
-                            ):
-                                has_game = True
-                                break
+                        st = os.stat(full)
                     except OSError:
-                        pass
-                if has_game:
-                    e = game_entry(p)
-                    if e and e["name"] not in seen:
-                        seen.add(e["name"])
-                        games.append(e)
-            elif os.path.splitext(n)[1].lower() in EXT:
-                e = game_entry(p)
-                if e and e["name"] not in seen:
-                    seen.add(e["name"])
-                    games.append(e)
+                        continue
+                    games.append({"name": fn, "size": st.st_size, "count": 1, "dir": False, "kind": ext[1:]})
+    games.sort(key=lambda g: g["name"].lower())
     return games
-
 
 def local_ip():
     try:

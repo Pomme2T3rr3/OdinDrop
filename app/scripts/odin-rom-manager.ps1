@@ -29,6 +29,7 @@ if (-not (Test-Path -LiteralPath $adb)) {
         $sysAdb = Get-Command adb -ErrorAction SilentlyContinue
         if ($sysAdb) { $adb = $sysAdb.Source }
     }
+    if (-not (Test-Path -LiteralPath $adb)) { $script:adbMissing = $true }
 }
 $pushScript = Join-Path $PSScriptRoot 'odin-push-rom.ps1'
 $configFile = Join-Path $PSScriptRoot 'rom-roots.txt'
@@ -137,59 +138,73 @@ function Test-GameDir {
            (Test-Path -LiteralPath (Join-Path $Dir 'control'))
 }
 
+# Extensions de ROM reconnues (fichiers uniquement). Les dossiers "jeu" (romfs/exefs) n'ont pas d'extension.
+$script:RomExt = '^\.(nsp|xci|iso|wbfs|rvz|gcm|gcz|wad|cso|chd|nds|n64|z64|v64|gba|gbc|gb|nes|sfc|smc|psp|pbp|nup|zip|7z|rar)$'
+
+function Get-RomKind {
+    param([string]$Path, [bool]$IsDir)
+    if ($IsDir) { return 'romfs' }
+    $ext = [System.IO.Path]::GetExtension($Path).TrimStart('.')
+    if (-not $ext) { return 'rom' }
+    return $ext.ToLowerInvariant()
+}
+
 function New-Candidate {
     param([string]$Path, [bool]$IsDir)
+    $kind = Get-RomKind -Path $Path -IsDir $IsDir
     if (-not $IsDir) {
         $fi = Get-Item -LiteralPath $Path
-        return [pscustomobject]@{ Path = $Path ; Name = $fi.Name ; IsDir = $false ; Count = 1 ; Bytes = $fi.Length }
+        return [pscustomobject]@{ Path = $Path ; Name = $fi.Name ; IsDir = $false ; Count = 1 ; Bytes = $fi.Length ; Kind = $kind }
     }
     $stamp = (Get-Item -LiteralPath $Path).LastWriteTimeUtc.Ticks
     $cached = $script:cache[$Path]
     if ($cached -and $cached.Stamp -eq $stamp) {
-        return [pscustomobject]@{ Path = $Path ; Name = (Split-Path -Leaf $Path) ; IsDir = $true ; Count = [int]$cached.Count ; Bytes = [int64]$cached.Bytes }
+        return [pscustomobject]@{ Path = $Path ; Name = (Split-Path -Leaf $Path) ; IsDir = $true ; Count = [int]$cached.Count ; Bytes = [int64]$cached.Bytes ; Kind = $kind }
     }
     $stats = Measure-Dir -Dir $Path
     $script:cache[$Path] = [pscustomobject]@{ Stamp = $stamp ; Count = $stats.Count ; Bytes = $stats.Bytes }
-    return [pscustomobject]@{ Path = $Path ; Name = (Split-Path -Leaf $Path) ; IsDir = $true ; Count = $stats.Count ; Bytes = $stats.Bytes }
+    return [pscustomobject]@{ Path = $Path ; Name = (Split-Path -Leaf $Path) ; IsDir = $true ; Count = $stats.Count ; Bytes = $stats.Bytes ; Kind = $kind }
 }
 
+# Parcours recursif : un dossier = soit une ROM (fichier a extension reconnue), soit un jeu
+# decompresse (dossier avec romfs/exefs/control). Les autres dossiers (roms, wii, psp, N64,
+# emulateurs...) sont explores, mais n'apparaissent jamais dans la liste.
 function Get-RomItems {
     param([string[]]$SearchRoots, [scriptblock]$Status)
     $items = New-Object System.Collections.ArrayList
     $seen = @{}
+    $extRx = $script:RomExt
     foreach ($r in $SearchRoots) {
         if (-not (Test-Path -LiteralPath $r -PathType Container)) { continue }
         if ($Status) { & $Status "Analyse de $r ..." }
-        foreach ($d in (Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue)) {
-            if ($seen.ContainsKey($d.FullName)) { continue }
-            $candidate = $null
-            if (Test-GameDir $d.FullName) {
-                $candidate = $d.FullName
-            }
-            else {
-                foreach ($sub in (Get-ChildItem -LiteralPath $d.FullName -Directory -ErrorAction SilentlyContinue)) {
-                    if (Test-GameDir $sub.FullName) { $candidate = $sub.FullName ; break }
+        $visited = @{}
+        # pile de dossiers a visiter : la racine n'est jamais elle-meme une ROM, on descend dedans
+        $stack = New-Object System.Collections.Stack
+        $stack.Push($r)
+        while ($stack.Count -gt 0) {
+            $dirPath = [string]$stack.Pop()
+            if (-not $dirPath -or $dirPath.Length -gt 240) { continue }
+            if ($visited.ContainsKey($dirPath)) { continue }
+            $visited[$dirPath] = $true
+            # 1) les sous-dossiers : dossier-jeu = un element, sinon on descend
+            foreach ($sd in @(Get-ChildItem -LiteralPath $dirPath -Directory -ErrorAction SilentlyContinue)) {
+                if ($seen.ContainsKey($sd.FullName)) { continue }
+                if (Test-GameDir $sd.FullName) {
+                    $seen[$sd.FullName] = $true
+                    if ($Status) { & $Status ("Mesure de " + $sd.Name + " ...") }
+                    $items.Add((New-Candidate -Path $sd.FullName -IsDir $true)) | Out-Null
                 }
-                if (-not $candidate) {
-                    $inner = @(Get-ChildItem -LiteralPath $d.FullName -File -ErrorAction SilentlyContinue |
-                        Where-Object { $_.Extension -match '^\.(nsp|xci|iso|wbfs|rvz|zip|7z)$' })
-                    if ($inner.Count -eq 1 -and @(Get-ChildItem -LiteralPath $d.FullName -Force).Count -le 2) {
-                        $candidate = $inner[0].FullName
-                    }
+                else {
+                    if (-not $visited.ContainsKey($sd.FullName)) { $stack.Push($sd.FullName) }
                 }
             }
-            if ($candidate) {
-                $seen[$candidate] = $true
-                $isDir = Test-Path -LiteralPath $candidate -PathType Container
-                if ($Status) { & $Status ("Mesure de " + (Split-Path -Leaf $candidate) + " ...") }
-                $items.Add((New-Candidate -Path $candidate -IsDir $isDir)) | Out-Null
+            # 2) les ROMs fichiers de ce dossier (.z01/.z02... ne matchent pas : seule l'extension finale compte)
+            foreach ($f in @(Get-ChildItem -LiteralPath $dirPath -File -ErrorAction SilentlyContinue)) {
+                if ($f.Extension -notmatch $extRx) { continue }
+                if ($seen.ContainsKey($f.FullName)) { continue }
+                $seen[$f.FullName] = $true
+                $items.Add((New-Candidate -Path $f.FullName -IsDir $false)) | Out-Null
             }
-        }
-        foreach ($f in (Get-ChildItem -LiteralPath $r -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Extension -match '^\.(nsp|xci|iso|wbfs|rvz|gcm|gcz|wad|cso|chd|zip|7z)$' })) {
-            if ($seen.ContainsKey($f.FullName)) { continue }
-            $seen[$f.FullName] = $true
-            $items.Add([pscustomobject]@{ Path = $f.FullName ; Name = $f.Name ; IsDir = $false ; Count = 1 ; Bytes = $f.Length }) | Out-Null
         }
     }
     return $items
@@ -203,7 +218,7 @@ if ($ListOnly) {
     $i = 0
     foreach ($it in $items) {
         $i++
-        Write-Output ("{0,2}. {1,-58} {2,8:N1} Go {3,8} fichiers  {4}" -f $i, $it.Name, ($it.Bytes / 1GB), $it.Count, $(if ($it.IsDir) { 'dossier' } else { 'fichier' }))
+        Write-Output ("{0,2}. {1,-58} {2,8:N1} Go {3,8} fichiers  {4}" -f $i, $it.Name, ($it.Bytes / 1GB), $it.Count, $(if ($it.Kind) { $it.Kind } else { if ($it.IsDir) { 'romfs' } else { 'rom' } }))
     }
     Save-Cache $script:cache
     exit 0
@@ -1174,7 +1189,8 @@ function New-GameCard {
     $grid.Children.Add($name) | Out-Null
 
     $meta = New-Object System.Windows.Controls.TextBlock
-    $meta.Text = ('{0:N2} Go  ·  {1:N0} fichiers  ·  {2}' -f ($Item.Bytes / 1GB), $Item.Count, $(if ($Item.IsDir) { 'dossier' } else { 'fichier' }))
+    $kind = if ($Item.PSObject.Properties['Kind'] -and $Item.Kind) { $Item.Kind } else { if ($Item.IsDir) { 'romfs' } else { 'rom' } }
+    $meta.Text = ('{0:N2} Go  ·  {1:N0} fichiers  ·  {2}' -f ($Item.Bytes / 1GB), $Item.Count, $kind)
     $meta.FontSize = 10.5
     $meta.Foreground = $window.Resources['TextMuted']
     $meta.Margin = [System.Windows.Thickness]::new(0, 4, 0, 0)

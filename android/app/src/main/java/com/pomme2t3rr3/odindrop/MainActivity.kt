@@ -441,7 +441,7 @@ class MainActivity : Activity() {
                 for (f in entries) {
                     val count = if (f.isDirectory) try { f.walkTopDown().count { it.isFile } } catch (_: Exception) { 0 } else 1
                     val size = if (f.isDirectory) try { f.walkTopDown().filter { it.isFile }.sumOf { it.length() } } catch (_: Exception) { 0L } else f.length()
-                    rows.add(Row(f.name, f.name, "${if (f.isDirectory) "dossier" else "fichier"}  -  $count fichier(s)  -  ${human(size)}", if (f.isDirectory) "local" else "fichier", KIND_GAME, size))
+                    val k = if (f.isDirectory) "romfs" else f.extension.lowercase().ifEmpty { "rom" }; rows.add(Row(f.name, f.name, "$count fichier(s)  -  ${human(size)}  -  ${f.absolutePath}", k, KIND_GAME, size))
                 }
             }
             if (rows.isEmpty()) rows.add(Row("__empty__", "Aucun jeu", "Le dossier ${destDir.absolutePath} est vide", "", KIND_INFO))
@@ -470,7 +470,7 @@ class MainActivity : Activity() {
                     } else {
                         headerSub.text = if (info.files > 0) "  -  ${info.ip}:${info.port}  -  ${info.files} entrée(s)  -  ${human(info.free)} libre" else "  -  ${info.ip}:${info.port}  -  ${human(info.free)} libre"
                         for (f in files) {
-                            rows.add(Row(f.name, f.name, "${if (f.dir) "dossier" else "fichier"}  -  ${f.count} fichier(s)  -  ${human(f.size)}", if (f.dir) "dossier" else "jeu", KIND_REMOTE, f.size))
+                            val k = f.kind.ifEmpty { if (f.dir) "romfs" else f.name.substringAfterLast('.', "").lowercase().ifEmpty { "rom" } }; rows.add(Row(f.name, f.name, "${f.count} fichier(s)  -  ${human(f.size)}", k, KIND_REMOTE, f.size))
                         }
                         if (rows.isEmpty()) rows.add(Row("__empty__", "Dossier vide", "Aucun jeu sur ${info.ip}:${info.port}", "", KIND_INFO))
                         rows.add(Row("__info__", "Serveur distant ${info.ip}:${info.port}", "En ligne  -  ${info.files} entrée(s)  -  ${human(info.free)} libre", if (info.running) "en ligne" else "arrêté", KIND_INFO))
@@ -484,8 +484,8 @@ class MainActivity : Activity() {
     private fun activateFocus() {
         val r = rows.getOrNull(focusPos) ?: return
         when (r.kind) {
-            KIND_GAME -> toast("${r.name}  -  ${human(r.size)}")
-            KIND_REMOTE -> toast(if (r.badge == "dossier") "Dossier ${r.name}" else "${r.name}  -  ${human(r.size)}")
+            KIND_GAME -> toast("${r.name}  -  ${human(r.size)}  (.${r.badge})")
+            KIND_REMOTE -> toast("${r.name}  -  ${human(r.size)}  (.${r.badge})")
             KIND_ADD_SOURCE -> {
                 if (r.id == "__add_source__") openAddSourceDialog() else discoverSources()
             }
