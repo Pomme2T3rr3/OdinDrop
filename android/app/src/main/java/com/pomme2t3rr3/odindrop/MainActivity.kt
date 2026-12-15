@@ -58,6 +58,7 @@ class MainActivity : Activity() {
         const val KIND_REMOTE = 2
         const val KIND_BACK = 3
         const val KIND_INFO = 4
+        const val KIND_ADD_SOURCE = 5
     }
 
     private lateinit var server: TransferServer
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var sourcesCol: LinearLayout
     private val sources = ArrayList<Source>()
     private var sourceIndex = 0
+    private lateinit var store: SourceStore
 
     // header
     private lateinit var headerTitle: TextView
@@ -110,13 +112,63 @@ class MainActivity : Activity() {
             onFilesChanged = { runOnUiThread { if (sourceIndex == 0) loadSource() } }
         )
         sources.add(Source("Mes jeux", 0))
-        sources.add(Source("192.168.0.188", 1, "192.168.0.188", 8787))
+        store = SourceStore(this)
+        for (s in store.load()) sources.add(Source(s.label, 1, s.host, s.port))
+        // source locale de la console (elle-meme) : garde la compatibilite
+        if (sources.none { it.kind == 1 && it.host == "192.168.0.188" }) {
+            sources.add(Source("192.168.0.188 (console)", 1, "192.168.0.188", 8787))
+        }
 
         setContentView(buildUi())
         listCol.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener { override fun onChildViewAdded(parent: View?, child: View?) {} override fun onChildViewRemoved(parent: View?, child: View?) {} })
         server.start()
         renderSidebar()
         selectSource(0)
+        discoverSources()
+    }
+
+    /** Cherche un serveur OdinDrop sur le reseau (PC qui a lance odin-pc-server.py, autre console). */
+    private fun discoverSources() {
+        io.execute {
+            val ip = TransferServer.ipAddress()
+            val prefix = ip.substring(0, ip.lastIndexOf('.') + 1)
+            val found = ArrayList<Pair<String, Int>>()
+            // hotes prioritaires : le PC habituel (Ethernet 2 -> 192.168.0.196) et la passerelle
+            val hosts = ArrayList<String>()
+            hosts.add(prefix + "196"); hosts.add(prefix + "1"); hosts.add(prefix + "100")
+            for (i in 1..254) if (i != 196 && i != 1 && i != 100) hosts.add(prefix + i)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+            val latch = java.util.concurrent.CountDownLatch(hosts.size)
+            for (h in hosts) {
+                pool.execute {
+                    try {
+                        val c = ServerClient(h, 8787)
+                        c.timeoutMs = 120
+                        val info = c.ping()
+                        if (info != null && info.running) synchronized(found) { found.add(h to 8787) }
+                    } catch (_: Exception) { } finally { latch.countDown() }
+                }
+            }
+            latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
+            pool.shutdownNow()
+            runOnUiThread {
+                var added = 0
+                for ((h, p) in found) {
+                    if (sources.none { it.host == h && it.port == p }) {
+                        val label = if (h == "192.168.0.188") "Console $h" else "PC $h"
+                        sources.add(Source(label, 1, h, p))
+                        val remote = ArrayList<SourceStore.Source>()
+                        for (s in sources) if (s.kind == 1) remote.add(SourceStore.Source(s.label, s.host, s.port))
+                        store.save(remote)
+                        added++
+                    }
+                }
+                if (added > 0) {
+                    renderSources()
+                    toast("$added source(s) trouvee(s)")
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ helpers UI
@@ -225,6 +277,13 @@ class MainActivity : Activity() {
         side.addView(sectionLabel("SOURCES").apply { layoutParams = lpTop(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 16) })
         sourcesCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         side.addView(sourcesCol)
+        side.addView(tv("+ Ajouter un PC", 11.5f, ACCENT, true).apply {
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+            layoutParams = lpTop(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 2)
+        }.apply {
+            // bouton tactile : ouvre la saisie d'adresse
+            setOnClickListener { openAddSourceDialog() }
+        })
 
         side.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f) })
         side.addView(sectionLabel("MANETTE"))
@@ -382,10 +441,13 @@ class MainActivity : Activity() {
                 }
             }
             if (rows.isEmpty()) rows.add(Row("__empty__", "Aucun jeu", "Le dossier ${destDir.absolutePath} est vide", "", KIND_INFO))
+            rows.add(Row("__add_source__", "Ajouter une source (PC)", "Appui A : saisir l'adresse d'un PC qui lance odin-pc-server.py", "USB/ADB", KIND_ADD_SOURCE))
+            rows.add(Row("__add_source2__", "Chercher sur le reseau", "Appui A : balayer le sous-reseau (port 8787)", "A", KIND_ADD_SOURCE))
             rebuildList()
         } else {
             headerTitle.text = "Récupérer"
             headerSub.text = "  -  ${s.label}:${s.port}"
+            if (s.host == "192.168.0.188") headerSub.text = "  -  ${s.label}  (capture/ecriture locale)"
             currentHost = s.host
             currentPort = s.port
             headerChip.visibility = View.VISIBLE
@@ -393,7 +455,8 @@ class MainActivity : Activity() {
             io.execute {
                 val c = ServerClient(s.host, s.port)
                 val info = c.ping()
-                val files = if (info == null) emptyList() else c.files()
+                c.timeoutMs = 45000
+                val files = if (info == null) emptyList() else try { c.files() } catch (_: Exception) { emptyList() }
                 runOnUiThread {
                     headerChip.visibility = View.GONE
                     rows.clear()
@@ -401,7 +464,7 @@ class MainActivity : Activity() {
                         headerSub.text = "  -  serveur injoignable (${s.host}:${s.port})"
                         rows.add(Row("__info__", "Serveur injoignable", "Vérifie que l'app est ouverte sur l'hôte et sur le même réseau", "hors ligne", KIND_INFO))
                     } else {
-                        headerSub.text = "  -  ${info.ip}:${info.port}  -  ${info.files} entrée(s)  -  ${human(info.free)} libre"
+                        headerSub.text = if (info.files > 0) "  -  ${info.ip}:${info.port}  -  ${info.files} entrée(s)  -  ${human(info.free)} libre" else "  -  ${info.ip}:${info.port}  -  ${human(info.free)} libre"
                         for (f in files) {
                             rows.add(Row(f.name, f.name, "${if (f.dir) "dossier" else "fichier"}  -  ${f.count} fichier(s)  -  ${human(f.size)}", if (f.dir) "dossier" else "jeu", KIND_REMOTE, f.size))
                         }
@@ -419,8 +482,54 @@ class MainActivity : Activity() {
         when (r.kind) {
             KIND_GAME -> toast("${r.name}  -  ${human(r.size)}")
             KIND_REMOTE -> toast(if (r.badge == "dossier") "Dossier ${r.name}" else "${r.name}  -  ${human(r.size)}")
+            KIND_ADD_SOURCE -> {
+                if (r.id == "__add_source__") openAddSourceDialog() else discoverSources()
+            }
             KIND_LOG, KIND_INFO -> {}
             else -> {}
+        }
+    }
+
+    /** Saisie manuelle d'une source (PC) : affiche un EditText et ajoute la source. */
+    private fun openAddSourceDialog() {
+        val edit = android.widget.EditText(this).apply {
+            hint = "192.168.0.196"
+            setText("192.168.0.196")
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTextColor(TEXT_PRIMARY)
+            setHintTextColor(TEXT_MUTED)
+            setBackgroundColor(0xFF2A2537.toInt())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val title = tv("Adresse du PC (IP ou IP:port)", 16f, TEXT_PRIMARY, true)
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(10))
+            setBackgroundColor(APP_BG)
+            addView(title)
+            addView(edit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+        }
+        try {
+            android.app.AlertDialog.Builder(this)
+                .setView(wrap)
+                .setPositiveButton("Ajouter") { _, _ ->
+                    val raw = edit.text.toString().trim()
+                    if (raw.isNotEmpty()) {
+                        val host = if (raw.contains(":")) raw.substringBefore(":") else raw
+                        val port = if (raw.contains(":")) (raw.substringAfter(":").toIntOrNull() ?: 8787) else 8787
+                        sources.add(Source("PC $host", 1, host, port))
+                        val remote = ArrayList<SourceStore.Source>()
+                        for (s in sources) if (s.kind == 1) remote.add(SourceStore.Source(s.label, s.host, s.port))
+                        store.save(remote)
+                        renderSources()
+                        selectSource(sources.size - 1)
+                        toast("Source ajoutee : $host:$port")
+                    }
+                }
+                .setNegativeButton("Annuler", null)
+                .show()
+        } catch (e: Exception) {
+            toast("Erreur: ${e.message}")
         }
     }
 
@@ -435,32 +544,34 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ manette
 
     private fun onStartPressed() {
+        android.util.Log.println(3, "ODKEY", "IN-START before=" + server.isRunning)
         try {
             if (server.isRunning) server.stop() else server.start()
             renderSidebar()
+            android.util.Log.println(3, "ODKEY", "AFTER-START running=" + server.isRunning)
             toast(if (server.isRunning) "Serveur demarre (port 8787)" else "Serveur arrete")
         } catch (e: Exception) {
             if (BuildConfig.DEBUG) android.util.Log.println(6, "ODERR", "START: " + e)
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        return when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> { moveFocus(-1); true }
-            KeyEvent.KEYCODE_DPAD_DOWN -> { moveFocus(1); true }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { activateFocus(); true }
-            KeyEvent.KEYCODE_BUTTON_A -> { activateFocus(); true }
-            KeyEvent.KEYCODE_BUTTON_L1 -> { selectSource(sourceIndex - 1); true }
-            KeyEvent.KEYCODE_BUTTON_L2 -> { selectSource(sourceIndex - 1); true }
-            KeyEvent.KEYCODE_BUTTON_R1 -> { selectSource(sourceIndex + 1); true }
-            KeyEvent.KEYCODE_BUTTON_R2 -> { selectSource(sourceIndex + 1); true }
-            KeyEvent.KEYCODE_BUTTON_START -> { onStartPressed(); true }
-            KeyEvent.KEYCODE_BUTTON_SELECT -> { loadSource(); toast("Rafraichi"); true }
-            KeyEvent.KEYCODE_BACK -> {
-                if (sourceIndex != 0) { selectSource(0); true } else super.onKeyDown(keyCode, event)
-            }
-            else -> super.onKeyDown(keyCode, event)
+        override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        android.util.Log.println(3, "ODKEY", "onKeyDown=" + keyCode)
+        // Valeurs brutes (constantes KeyEvent non fiables pour les boutons manette sur cette ROM).
+        // 19/20 = D-pad, 23/66 = A, 96 = START, 102 = R1, 104 = L1, 4 = B, 109 = SELECT.
+        if (keyCode == 19) { moveFocus(-1); return true }
+        if (keyCode == 20) { moveFocus(1); return true }
+        if (keyCode == 23 || keyCode == 66) { activateFocus(); return true }
+        if (keyCode == 102 || keyCode == 103) { selectSource(sourceIndex + 1); return true }
+        if (keyCode == 104 || keyCode == 105) { selectSource(sourceIndex - 1); return true }
+        if (keyCode == 96 || keyCode == 108) { onStartPressed(); return true }
+        if (keyCode == 109) { loadSource(); toast("Rafraichi"); return true }
+        if (keyCode == 3 || keyCode == 84) { openAddSourceDialog(); return true }
+        if (keyCode == 4) {
+            if (sourceIndex != 0) { selectSource(0); return true }
+            return super.onKeyDown(keyCode, event)
         }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onResume() {

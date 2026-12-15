@@ -20,12 +20,16 @@ import java.util.Locale
  */
 class ServerClient(val ip: String, val port: Int) {
 
+    /** delai de connexion/lecture en ms (court pour le balayage du reseau) */
+    @Volatile var timeoutMs: Int = 5000
+
     data class Info(val ip: String, val port: Int, val dest: String, val free: Long, val files: Int, val running: Boolean)
     data class RemoteEntry(val name: String, val size: Long, val count: Int, val dir: Boolean)
 
     private fun get(path: String): String {
         Socket(ip, port).use { s ->
-            s.soTimeout = 5000
+            if (!s.isConnected) s.connect(java.net.InetSocketAddress(ip, port), timeoutMs)
+            s.soTimeout = timeoutMs
             val out = BufferedOutputStream(s.getOutputStream())
             out.write("GET $path HTTP/1.1\r\nHost: $ip:$port\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
             out.flush()
@@ -48,8 +52,10 @@ class ServerClient(val ip: String, val port: Int) {
     fun files(): List<RemoteEntry> {
         val json = get("/files")
         val list = ArrayList<RemoteEntry>()
-        for (m in Regex("\\{\"name\":\"([^\"]*)\",\"size\":(\\d+),\"count\":(\\d+),\"dir\":(true|false)\\}").findAll(json)) {
-            list.add(RemoteEntry(m.groupValues[1], m.groupValues[2].toLong(), m.groupValues[3].toInt(), m.groupValues[4] == "true"))
+        // JSON tolerant : espaces apres ':' et ':' variables selon le serveur (app Android ou serveur PC Python)
+        val re = Regex("\\{\\s*\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*,\\s*\"size\"\\s*:\\s*(\\d+)\\s*,\\s*\"count\"\\s*:\\s*(\\d+)\\s*,\\s*\"dir\"\\s*:\\s*(true|false)\\s*\\}")
+        for (m in re.findAll(json)) {
+            list.add(RemoteEntry(m.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\"), m.groupValues[2].toLong(), m.groupValues[3].toInt(), m.groupValues[4] == "true"))
         }
         return list
     }
