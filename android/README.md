@@ -1,16 +1,30 @@
 # OdinDrop — Android (réception + interface manette)
 
-Application Android minimale (Kotlin, **aucune dépendance externe** : que le SDK Android) qui
-reçoit des archives `tar` en HTTP et les extrait dans `/sdcard/Roms` (ou la microSD), avec une
-interface navigable à la manette pour être utilisée directement sur la console.
+Application Android (Kotlin, **aucune dépendance externe** : que le SDK Android) qui sert de
+**récepteur** : elle démarre un serveur HTTP sur le port 8787, reçoit des archives `tar` en flux
+et les extrait dans `/sdcard/Roms` (ou la microSD). Elle peut aussi se connecter à un autre
+serveur OdinDrop pour parcourir ses jeux.
 
 ## Écran
 
-- **Réception** : état du serveur, adresse `http://<ip>:8787/upload/jeu.tar`, journal en direct.
-- **Jeux** : contenu de `/sdcard/Roms`, nombre de fichiers, taille, espace libre.
+L'interface est en deux colonnes, pensée pour être lue à la manette sur l'écran de la console :
 
-Manette : D-pad / stick (focus), **A** = confirmer, **B** = retour, **L1 / R1** = onglets,
-**Start** = démarrer / arrêter le serveur.
+- **Barre de titre** : l'écran courant, le chemin courant, un badge d'état (connexion, serveur).
+- **Sidebar** : état du serveur (`Serveur actif` / `Serveur arrêté`), adresse `http://<ip>:8787/upload/jeu.tar`,
+  stockage disponible, liste des **sources** (`Mes jeux`, `192.168.0.188`), aide manette.
+- **Panneau central** : cartes focusables (nom, type, nombre de fichiers, taille, badge à droite).
+
+### Commandes manette
+
+| Bouton | Action |
+|---|---|
+| D-pad haut / bas (ou stick) | déplacer le focus dans la liste |
+| A (ou DPAD_CENTER) | confirmer (affiche le détail du jeu en bas de l'écran) |
+| B | revenir à « Mes jeux » depuis une source distante, sinon quitter |
+| L1 / L2 | source précédente |
+| R1 / R2 | source suivante |
+| START | démarrer / arrêter le serveur HTTP (8787) |
+| SELECT | rafraîchir la source courante |
 
 ## Serveur HTTP (port 8787)
 

@@ -45,6 +45,13 @@ odindrop push "Zelda BOTW" --dest /sdcard/Roms
 odindrop bench                        # 600 petits fichiers, SD vs interne
 ```
 
+### Android — interface manette (recevoir et récupérer)
+
+L'écran est en deux colonnes : sidebar d'état (serveur, stockage, sources) et cartes focusables au centre.
+Trois sources : **Mes jeux** (stockage local), un **serveur distant** (192.168.0.188:8787 par défaut) et
+la **récupération** : A sur un jeu distant, L1/R1 pour changer de source, START pour arrêter/démarrer
+le serveur, B pour revenir.
+
 ### Android — réception pilotée à la manette
 
 L'app Android **reçoit** les archives : elle démarre un serveur HTTP (port 8787) et extrait le flux

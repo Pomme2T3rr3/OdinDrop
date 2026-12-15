@@ -2,104 +2,478 @@ package com.pomme2t3rr3.odindrop
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
- * Ecran unique, pilote a la manette :
- *   D-pad / stick : navigation Android TV (focus)
- *   A : confirmer      B : retour
- *   L1 / R1 : onglets Reception / Jeux
- *   Start : demarrer / arreter le serveur
+ * OdinDrop sur console. Entierement pilote a la manette (aucun ListView : le focus
+ * est gere a la main dans une colonne de cartes, ce qui marche avec les touches
+ * DPAD, le stick et les evenements KEYCODE_BUTTON_* des manettes Android).
+ *
+ *   D-pad / stick : se deplacer dans la liste
+ *   A             : confirmer
+ *   B             : precedent (Reception) / quitter
+ *   L1 / R1       : changer de source (Mes jeux / 192.168.0.188)
+ *   Start         : demarrer / arreter le serveur HTTP (8787)
+ *   Select        : rafraichir
  */
 class MainActivity : Activity() {
+
+    companion object {
+        const val APP_BG = 0xFF1D1927.toInt()
+        const val SIDEBAR_BG = 0xFF221E2E.toInt()
+        const val PANEL_BG = 0xFF27222F.toInt()
+        const val CARD_BG = 0xFF2E2939.toInt()
+        const val CARD_HOVER = 0xFF3A3447.toInt()
+        const val ACCENT = 0xFFBBA8EA.toInt()
+        const val ACCENT_DARK = 0xFF241F2E.toInt()
+        const val TEXT_PRIMARY = 0xFFF1EEF7.toInt()
+        const val TEXT_SECONDARY = 0xFFA9A1BC.toInt()
+        const val TEXT_MUTED = 0xFF7C7590.toInt()
+        const val GREEN = 0xFF7BD88F.toInt()
+        const val RED = 0xFFE86A6A.toInt()
+        const val BORDER = 0xFF3A3350.toInt()
+
+        const val KIND_LOG = 0
+        const val KIND_GAME = 1
+        const val KIND_REMOTE = 2
+        const val KIND_BACK = 3
+        const val KIND_INFO = 4
+    }
+
     private lateinit var server: TransferServer
-    private lateinit var statusLine: TextView
-    private lateinit var urlLine: TextView
-    private lateinit var list: ListView
-    private lateinit var tabReceive: Button
-    private lateinit var tabGames: Button
-    private var tab = 0
-    private val logLines = ArrayDeque<String>()
-    private val games = ArrayList<String>()
-    private var destDir: File = File(Environment.getExternalStorageDirectory(), "Roms")
+    private lateinit var destDir: File
+    private val io = Executors.newSingleThreadExecutor()
+
+    // sidebar
+    private lateinit var statusDot: View
+    private lateinit var statusText: TextView
+    private lateinit var urlText: TextView
+    private lateinit var storageText: TextView
+    private lateinit var sourcesCol: LinearLayout
+    private val sources = ArrayList<Source>()
+    private var sourceIndex = 0
+
+    // header
+    private lateinit var headerTitle: TextView
+    private lateinit var headerSub: TextView
+    private lateinit var headerChip: TextView
+
+    // contenu
+    private lateinit var scrollView: ScrollView
+    private lateinit var listCol: LinearLayout
+    private val rows = ArrayList<Row>()
+    private var focusPos = 0
+
+    private data class Source(val label: String, val kind: Int, val host: String = "", val port: Int = 8787)
+    private data class Row(
+        val id: String,
+        val name: String,
+        val meta: String,
+        val badge: String = "",
+        val kind: Int = KIND_REMOTE,
+        val size: Long = 0
+    )
+
+    private var currentHost = "192.168.0.188"
+    private var currentPort = 8787
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val title = TextView(this).apply {
-            text = "OdinDrop"
-            textSize = 26f
-            setTextColor(0xFFF1EEF7.toInt())
-            setPadding(24, 16, 24, 4)
-        }
-        statusLine = TextView(this).apply {
-            textSize = 16f
-            setTextColor(0xFFBBA8EA.toInt())
-            setPadding(24, 0, 24, 4)
-        }
-        urlLine = TextView(this).apply {
-            textSize = 17f
-            setTextColor(0xFFF1EEF7.toInt())
-            setPadding(24, 0, 24, 8)
-        }
-        tabReceive = mkTab("Réception")
-        tabGames = mkTab("Jeux")
-        val tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(24, 8, 24, 8)
-        }
-        tabs.addView(tabReceive)
-        tabs.addView(tabGames)
-        list = ListView(this).apply {
-            setBackgroundColor(0xFF1D1927.toInt())
-            divider = null
-        }
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF1D1927.toInt())
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            addView(title)
-            addView(statusLine)
-            addView(urlLine)
-            addView(tabs)
-            addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        }
-        setContentView(root)
-
-        destDir = File(getSharedPreferences("odindrop", MODE_PRIVATE).getString("dest", destDir.absolutePath)!!)
+        destDir = File(getSharedPreferences("odindrop", MODE_PRIVATE).getString("dest", File(Environment.getExternalStorageDirectory(), "Roms").absolutePath)!!)
         requestStorageAccess()
 
         server = TransferServer(
             context = this,
             port = 8787,
             destProvider = { destDir },
-            onLog = { line -> runOnUiThread { addLog(line) } },
-            onFilesChanged = { runOnUiThread { refreshGames() } }
+            onLog = { line -> runOnUiThread { addLogRow(line) } },
+            onFilesChanged = { runOnUiThread { if (sourceIndex == 0) loadSource() } }
         )
-        tabReceive.setOnClickListener { selectTab(0) }
-        tabGames.setOnClickListener { selectTab(1) }
-        selectTab(0)
+        sources.add(Source("Mes jeux", 0))
+        sources.add(Source("192.168.0.188", 1, "192.168.0.188", 8787))
+
+        setContentView(buildUi())
+        listCol.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener { override fun onChildViewAdded(parent: View?, child: View?) {} override fun onChildViewRemoved(parent: View?, child: View?) {} })
         server.start()
-        refreshGames()
-        // auto-test de l'extracteur tar (aucun emulateur necessaire) : trace dans le journal (brouillon uniquement)
-        if (BuildConfig.DEBUG) {
-            addLog(TarSelfTest.run(File(filesDir, "selftest")))
+        renderSidebar()
+        selectSource(0)
+    }
+
+    // ------------------------------------------------------------------ helpers UI
+
+    private fun dp(v: Int): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun rounded(color: Int, radius: Int, strokeDp: Int = 0, strokeColor: Int = 0): GradientDrawable {
+        val d = GradientDrawable()
+        d.shape = GradientDrawable.RECTANGLE
+        d.cornerRadius = dp(radius).toFloat()
+        d.setColor(color)
+        if (strokeDp > 0) d.setStroke(dp(strokeDp), strokeColor)
+        return d
+    }
+
+    private fun lpTop(w: Int, h: Int, topDp: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(w, h).apply { topMargin = dp(topDp) }
+
+    private fun tv(text: CharSequence, size: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = false
         }
+
+    private fun human(b: Long): String {
+        var v = b.toDouble(); val u = arrayOf("o", "Ko", "Mo", "Go"); var i = 0
+        while (v >= 1024 && i < 3) { v /= 1024; i++ }
+        return if (i == 0) "${b} ${u[0]}" else String.format(Locale.ROOT, "%.1f %s", v, u[i])
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    private fun sectionLabel(text: String): TextView = tv(text, 9f, TEXT_MUTED, true).apply { letterSpacing = 0.14f }
+
+    // ------------------------------------------------------------------ UI
+
+    private fun buildUi(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(APP_BG)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        // barre de titre
+        val titleBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(12), dp(20), dp(8))
+        }
+        titleBar.addView(tv("\uE7F8", 16f, ACCENT_DARK, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(ACCENT, 9)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+        }.apply { setTypeface(Typeface.create("sans-serif", Typeface.BOLD)) })
+        headerTitle = tv("", 18f, TEXT_PRIMARY, true).apply { setPadding(dp(11), 0, dp(8), 0) }
+        titleBar.addView(headerTitle)
+        headerSub = tv("", 12f, TEXT_MUTED).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        titleBar.addView(headerSub)
+        headerChip = tv("", 10.5f, ACCENT).apply {
+            background = rounded(0xFF38324A.toInt(), 8)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            visibility = View.GONE
+        }
+        titleBar.addView(headerChip)
+        root.addView(titleBar)
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+
+        // ---- sidebar
+        val side = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(SIDEBAR_BG, 0)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(dp(280), ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        side.addView(sectionLabel("SERVEUR"))
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(PANEL_BG, 13)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = lpTop(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6)
+        }
+        val statusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        statusDot = View(this).apply {
+            background = rounded(GREEN, 5)
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) }
+        }
+        statusRow.addView(statusDot)
+        statusText = tv("", 13.5f, TEXT_PRIMARY, true)
+        statusRow.addView(statusText)
+        statusCard.addView(statusRow)
+        urlText = tv("", 11.5f, ACCENT).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(dp(1).toFloat(), 1f) }
+        statusCard.addView(urlText)
+        side.addView(statusCard)
+
+        side.addView(sectionLabel("STOCKAGE").apply { layoutParams = lpTop(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 16) })
+        storageText = tv("", 11.5f, TEXT_SECONDARY).apply { setLineSpacing(dp(2).toFloat(), 1f) }
+        side.addView(storageText)
+
+        side.addView(sectionLabel("SOURCES").apply { layoutParams = lpTop(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 16) })
+        sourcesCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        side.addView(sourcesCol)
+
+        side.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f) })
+        side.addView(sectionLabel("MANETTE"))
+        side.addView(tv("A  Confirmer\nB  Précédent / Quitter\nL1 / R1  Sources   START  Serveur", 10.5f, TEXT_SECONDARY).apply { setLineSpacing(dp(4).toFloat(), 1f) })
+        body.addView(side)
+
+        // ---- contenu : panneau scrollable de cartes focusables
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(6), dp(22), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        scrollView = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            isFillViewport = true
+            clipToPadding = true
+            setPadding(0, dp(2), 0, dp(2))
+            setBackgroundColor(0x00000000)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        listCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        scrollView.addView(listCol)
+        panel.addView(scrollView)
+        right.addView(panel)
+        body.addView(right)
+        root.addView(body)
+        return root
+    }
+
+    private fun renderSources() {
+        sourcesCol.removeAllViews()
+        for ((i, s) in sources.withIndex()) {
+            val item = tv(s.label, 12.5f, if (i == sourceIndex) ACCENT_DARK else TEXT_PRIMARY, true).apply {
+                background = rounded(if (i == sourceIndex) ACCENT else CARD_BG, 10)
+                setPadding(dp(11), dp(8), dp(11), dp(8))
+                layoutParams = lpTop(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 5)
+            }
+            sourcesCol.addView(item)
+        }
+    }
+
+    private fun renderSidebar() {
+        val running = server.isRunning
+        statusText.text = if (running) "Serveur actif" else "Serveur arrêté"
+        statusDot.background = rounded(if (running) GREEN else RED, 5)
+        urlText.text = if (running) "http://${TransferServer.ipAddress()}:8787\n/upload/jeu.tar" else "START pour démarrer"
+        val free = try { StatFs(destDir.absolutePath).availableBytes } catch (_: Exception) { 0L }
+        storageText.text = "${destDir.absolutePath}\n${human(free)} libre"
+        renderSources()
+    }
+
+    // ------------------------------------------------------------------ liste (focus gere a la main)
+
+    private fun rebuildList() {
+        listCol.removeAllViews()
+        // on garde une marge de securite : pas plus de 300 lignes affichees a la fois (perf)
+        val count = minOf(rows.size, 300)
+        if (focusPos >= count) focusPos = maxOf(0, count - 1)
+        for (i in 0 until count) {
+            listCol.addView(buildRowView(i, rows[i]))
+        }
+    }
+
+    private fun buildRowView(index: Int, r: Row): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(CARD_BG, 13, 1, BORDER)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            layoutParams = lpTop(ViewGroup.LayoutParams.MATCH_PARENT, dp(60), 8)
+        }
+        val icon = tv("\uE8B7", 15f, ACCENT).apply {
+            gravity = Gravity.CENTER
+            background = rounded(0xFF39334A.toInt(), 10)
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(11) }
+            setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+        }
+        row.addView(icon)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(tv(r.name, 14f, TEXT_PRIMARY, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        col.addView(tv(r.meta, 11.5f, TEXT_MUTED).apply { setPadding(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        row.addView(col)
+        if (r.badge.isNotEmpty()) {
+            row.addView(tv(r.badge, 10f, when (r.kind) {
+                KIND_LOG -> if (r.badge.contains("!")) RED else GREEN
+                KIND_GAME, KIND_REMOTE -> ACCENT
+                else -> TEXT_SECONDARY
+            }).apply {
+                background = rounded(0xFF38324A.toInt(), 8)
+                setPadding(dp(9), dp(3), dp(9), dp(3))
+            })
+        }
+        applyRowFocus(row, index == focusPos, false)
+        return row
+    }
+
+    private fun applyRowFocus(row: LinearLayout, focused: Boolean, animate: Boolean = true) {
+        (row.background as? GradientDrawable)?.let {
+            it.setColor(if (focused) CARD_HOVER else CARD_BG)
+            it.setStroke(dp(2), if (focused) ACCENT else BORDER)
+        }
+        row.animate().cancel()
+        row.scaleX = 1f; row.scaleY = 1f
+    }
+
+    private fun moveFocus(delta: Int) {
+        if (rows.isEmpty()) return
+        val max = minOf(rows.size, 300) - 1
+        val next = (focusPos + delta).coerceIn(0, max)
+        if (next == focusPos) return
+        val old = listCol.getChildAt(focusPos)
+        focusPos = next
+        val cur = listCol.getChildAt(focusPos)
+        if (old != null) applyRowFocus(old as LinearLayout, false)
+        if (cur != null) {
+            applyRowFocus(cur as LinearLayout, true)
+            scrollView.post { scrollView.smoothScrollTo(0, cur.top - dp(8)) }
+        }
+    }
+
+    // ------------------------------------------------------------------ sources
+
+    private fun selectSource(index: Int) {
+        sourceIndex = ((index % sources.size) + sources.size) % sources.size
+        focusPos = 0
+        renderSources()
+        loadSource()
+    }
+
+    private fun loadSource() {
+        val s = sources[sourceIndex]
+        rows.clear()
+        focusPos = 0
+        headerChip.visibility = View.GONE
+        if (s.kind == 0) {
+            headerTitle.text = "Mes jeux"
+            headerSub.text = "  -  ${destDir.absolutePath}"
+            val entries = try { destDir.listFiles()?.sortedBy { it.name.lowercase(Locale.ROOT) } } catch (_: Exception) { null }
+            if (entries != null) {
+                for (f in entries) {
+                    val count = if (f.isDirectory) try { f.walkTopDown().count { it.isFile } } catch (_: Exception) { 0 } else 1
+                    val size = if (f.isDirectory) try { f.walkTopDown().filter { it.isFile }.sumOf { it.length() } } catch (_: Exception) { 0L } else f.length()
+                    rows.add(Row(f.name, f.name, "${if (f.isDirectory) "dossier" else "fichier"}  -  $count fichier(s)  -  ${human(size)}", if (f.isDirectory) "local" else "fichier", KIND_GAME, size))
+                }
+            }
+            if (rows.isEmpty()) rows.add(Row("__empty__", "Aucun jeu", "Le dossier ${destDir.absolutePath} est vide", "", KIND_INFO))
+            rebuildList()
+        } else {
+            headerTitle.text = "Récupérer"
+            headerSub.text = "  -  ${s.label}:${s.port}"
+            currentHost = s.host
+            currentPort = s.port
+            headerChip.visibility = View.VISIBLE
+            headerChip.text = "connexion..."
+            io.execute {
+                val c = ServerClient(s.host, s.port)
+                val info = c.ping()
+                val files = if (info == null) emptyList() else c.files()
+                runOnUiThread {
+                    headerChip.visibility = View.GONE
+                    rows.clear()
+                    if (info == null) {
+                        headerSub.text = "  -  serveur injoignable (${s.host}:${s.port})"
+                        rows.add(Row("__info__", "Serveur injoignable", "Vérifie que l'app est ouverte sur l'hôte et sur le même réseau", "hors ligne", KIND_INFO))
+                    } else {
+                        headerSub.text = "  -  ${info.ip}:${info.port}  -  ${info.files} entrée(s)  -  ${human(info.free)} libre"
+                        for (f in files) {
+                            rows.add(Row(f.name, f.name, "${if (f.dir) "dossier" else "fichier"}  -  ${f.count} fichier(s)  -  ${human(f.size)}", if (f.dir) "dossier" else "jeu", KIND_REMOTE, f.size))
+                        }
+                        if (rows.isEmpty()) rows.add(Row("__empty__", "Dossier vide", "Aucun jeu sur ${info.ip}:${info.port}", "", KIND_INFO))
+                        rows.add(Row("__info__", "Serveur distant ${info.ip}:${info.port}", "En ligne  -  ${info.files} entrée(s)  -  ${human(info.free)} libre", if (info.running) "en ligne" else "arrêté", KIND_INFO))
+                    }
+                    rebuildList()
+                }
+            }
+        }
+    }
+
+    private fun activateFocus() {
+        val r = rows.getOrNull(focusPos) ?: return
+        when (r.kind) {
+            KIND_GAME -> toast("${r.name}  -  ${human(r.size)}")
+            KIND_REMOTE -> toast(if (r.badge == "dossier") "Dossier ${r.name}" else "${r.name}  -  ${human(r.size)}")
+            KIND_LOG, KIND_INFO -> {}
+            else -> {}
+        }
+    }
+
+    private fun addLogRow(line: String) {
+        if (sourceIndex != 0) return
+        if (line.startsWith("Recu") || line.startsWith("Serveur")) {
+            // journal integre a l'onglet Mes jeux ? non : juste toast en haut
+        }
+        toast(line)
+    }
+
+    // ------------------------------------------------------------------ manette
+
+    private fun onStartPressed() {
+        try {
+            android.util.Log.println(3, "ODKEY", "toggle before running=" + server.isRunning)
+            if (server.isRunning) server.stop() else server.start()
+            renderSidebar()
+            android.util.Log.println(3, "ODKEY", "after toggle running=" + server.isRunning)
+            toast(if (server.isRunning) "Serveur demarre (port 8787)" else "Serveur arrete")
+        } catch (e: Exception) {
+            if (BuildConfig.DEBUG) android.util.Log.println(6, "ODKEY", "START err: " + e)
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        return when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> { moveFocus(-1); true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> { moveFocus(1); true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { activateFocus(); true }
+            KeyEvent.KEYCODE_BUTTON_A -> { activateFocus(); true }
+            KeyEvent.KEYCODE_BUTTON_L1 -> { selectSource(sourceIndex - 1); true }
+            KeyEvent.KEYCODE_BUTTON_L2 -> { selectSource(sourceIndex - 1); true }
+            KeyEvent.KEYCODE_BUTTON_R1 -> { selectSource(sourceIndex + 1); true }
+            KeyEvent.KEYCODE_BUTTON_R2 -> { selectSource(sourceIndex + 1); true }
+            KeyEvent.KEYCODE_BUTTON_START -> { onStartPressed(); true }
+            KeyEvent.KEYCODE_BUTTON_SELECT -> { loadSource(); toast("Rafraichi"); true }
+            KeyEvent.KEYCODE_BACK -> {
+                if (sourceIndex != 0) { selectSource(0); true } else super.onKeyDown(keyCode, event)
+            }
+            else -> super.onKeyDown(keyCode, event)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        renderSidebar()
+    }
+
+    override fun onDestroy() {
+        server.stop()
+        io.shutdownNow()
+        super.onDestroy()
     }
 
     private fun requestStorageAccess() {
@@ -112,86 +486,5 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             try { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } catch (_: Exception) {}
         }
-    }
-
-    private fun mkTab(label: String): Button = Button(this).apply {
-        text = label
-        isFocusable = true
-        setTextColor(0xFFF1EEF7.toInt())
-        setPadding(28, 12, 28, 12)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = 12 }
-    }
-
-    private fun addLog(line: String) {
-        val stamp = android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis())
-        logLines.addFirst("[$stamp] $line")
-        while (logLines.size > 14) logLines.removeLast()
-        if (tab == 0) renderReceive()
-    }
-
-    private fun renderReceive() {
-        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, logLines.toList())
-        list.adapter = adapter
-        adapter.notifyDataSetChanged()
-        val ip = TransferServer.ipAddress()
-        statusLine.text = if (server.isRunning) "Serveur actif sur le port 8787" else "Serveur arrête (START pour démarrer)"
-        statusLine.setTextColor(if (server.isRunning) 0xFF7BD88F.toInt() else 0xFFE86A6A.toInt())
-        urlLine.text = "PC vers http://$ip:8787/upload/jeu.tar"
-    }
-
-    private fun refreshGames() {
-        games.clear()
-        val entries = try { destDir.listFiles()?.sortedBy { it.name.lowercase(Locale.ROOT) } } catch (_: Exception) { null }
-        if (entries != null) {
-            for (f in entries) {
-                val count = if (f.isDirectory) try { f.walkTopDown().count { it.isFile } } catch (_: Exception) { 0 } else 1
-                val size = if (f.isDirectory) try { f.walkTopDown().filter { it.isFile }.sumOf { it.length() } } catch (_: Exception) { 0L } else f.length()
-                val kind = if (f.isDirectory) "dossier" else "fichier"
-                games.add("${f.name}\n%s  -  %d fichiers  -  %s".format(kind, count, human(size)))
-            }
-        }
-        if (tab == 1) {
-            val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, games)
-            list.adapter = adapter
-            val free = try { StatFs(destDir.absolutePath).availableBytes } catch (_: Exception) { 0L }
-            urlLine.text = "Dest : ${destDir.absolutePath}  -  ${human(free)} libre"
-        }
-    }
-
-    private fun human(b: Long): String {
-        var v = b.toDouble(); val u = arrayOf("o", "Ko", "Mo", "Go"); var i = 0
-        while (v >= 1024 && i < 3) { v /= 1024; i++ }
-        return if (i == 0) "${b} ${u[0]}" else String.format(Locale.ROOT, "%.1f %s", v, u[i])
-    }
-
-    private fun selectTab(index: Int) {
-        tab = if (index == 1) 1 else 0
-        if (tab == 0) renderReceive() else refreshGames()
-        tabReceive.alpha = if (tab == 0) 1f else 0.6f
-        tabGames.alpha = if (tab == 1) 1f else 0.6f
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        return when (keyCode) {
-            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_DPAD_LEFT -> { selectTab(0); true }
-            KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_DPAD_RIGHT -> { selectTab(1); true }
-            KeyEvent.KEYCODE_BUTTON_START -> {
-                if (server.isRunning) server.stop() else server.start()
-                renderReceive()
-                true
-            }
-            KeyEvent.KEYCODE_BACK -> { if (tab == 1) { selectTab(0); true } else super.onKeyDown(keyCode, event) }
-            else -> super.onKeyDown(keyCode, event)
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (server.isRunning) renderReceive()
-    }
-
-    override fun onDestroy() {
-        server.stop()
-        super.onDestroy()
     }
 }
