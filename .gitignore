@@ -1,9 +1,36 @@
-# outils locaux
-app/.tools/
-*.exe
+# Outils locaux
+.tools/
+platform-tools/
+*.zip
 
-# reglages et caches personnels
-app/scripts/odin-ui-settings.json
-app/scripts/rom-cache.json
-app/scripts/rom-roots.txt
+# Logs et captures
+logs/
 *.log
+
+# Binaires / images
+*.apk
+*.img
+*.bin
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Etat local de l'outil ROMs
+scripts/rom-cache.json
+scripts/rom-roots.txt
+scripts/odin-ui-settings.json
+
+# Build .NET / Android
+app/bin/
+app/obj/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/app/release/
+android/app/debug/
+android/app/*.iml
+*.keystore
+*.jks

@@ -1,43 +1,67 @@
 # OdinDrop
 
 **Gestionnaire de fichiers et transfert de ROMs pour consoles portables Android** (AYN Odin 2
-Portal, Retroid, Odin, etc.). Interface Windows, console côté Android, transfert en Wi-Fi ou USB.
+Portal, Retroid, Odin, etc.). Envoie des jeux depuis un PC vers la console, et **récupère les
+fichiers depuis Android** avec une interface pilotable à la manette.
 
 ![Bibliothèque](docs/screenshots/library.png)
 
-OdinDrop n'envoie pas les ROMs fichier par fichier : il fabrique **une archive `tar`**, la sert en
-HTTP, et la console la **tire et l'extrait à la volée** (`curl | tar`). Résultat mesuré : **60 Mo/s**
-sur Wi-Fi 5 GHz, contre 26 Mo/s avec `adb push`.
+OdinDrop n'envoie pas les ROMs fichier par fichier : il fabrique **une archive `tar`** et l'extrait
+en flux. Résultat mesuré : **60 Mo/s** sur Wi-Fi 5 GHz, contre 26 Mo/s avec `adb push`.
 
-## Aujourd'hui (v1)
+## Téléchargements (bêta)
 
-- Fenêtre WPF sans barre de titre système, fond **Mica / acrylique / solide**, 6 couleurs d'accent.
-- Bibliothèque de jeux **cochables** (dossiers `romfs/exefs`, `.nsp`, `.xci`, `.iso`…), avec
-  « déjà présent sur la console », taille et nombre de fichiers.
-- Page **Paramètres** : apparence, protocole (HTTP / adb push / automatique), destination
-  (microSD ou stockage interne), **benchmark intégré**.
-- Le benchmark mesure le débit réseau et la vitesse de création de petits fichiers sur la carte et
-  sur le stockage interne, puis recommande la meilleure destination.
+Dernière bêta : onglet **Releases** du dépôt.
 
-![Paramètres](docs/screenshots/settings.png)
+| Plateforme | Fichier | Installation |
+|---|---|---|
+| Windows 10/11 | `OdinDrop-windows-x64.zip` | dézipper, lancer `OdinDrop.exe` (adb inclus) |
+| Linux | `OdinDrop-linux.tar.gz` | `tar xzf`, `./install.sh`, puis `odindrop` |
+| macOS | `OdinDrop-macos.tar.gz` | `tar xzf`, `./install.sh` (crée `OdinDrop.app` dans `~/Applications`), puis `odindrop` |
+| Android 8+ | `OdinDrop-android-debug.apk` | `adb install -r ...` ou copier sur la console |
 
-## Démarrage rapide
+## Ce que fait chaque brique
 
-Prérequis : Windows 10/11, PowerShell, Python (pour le serveur HTTP), `adb` et `tar`.
+### PC — Windows (WPF, `.exe` portable)
 
-1. Copier `platform-tools` dans `app\.tools\platform-tools\` (adb n'est pas versionné ici).
-2. Activer le débogage USB sur la console, puis brancher ou connecter en Wi-Fi :
-   ```powershell
-   .\app\.tools\platform-tools\adb.exe connect 192.168.0.188:5555
-   ```
-3. Double-cliquer sur `app\OdinRomManager.cmd`.
-4. Cocher les jeux, choisir la destination, cliquer **Transférer la sélection**.
+- Fenêtre sans barre système, fond **acrylique / Mica / solide**, **curseur d'opacité** (20–100 %),
+  6 accents, page Paramètres, réglages persistés.
+- Bibliothèque **cochable** (dossiers `romfs/exefs`, `.nsp`, `.xci`, `.iso`…), chips « déjà présent »,
+  taille et nombre de fichiers.
+- **Dossiers surveillés** : ajout, retrait (×), liste persistante (`rom-roots.txt`).
+- Protocole **HTTP** (60 Mo/s, défaut), **adb push** (26 Mo/s) ou automatique ; destination
+  microSD ou stockage interne ; **benchmark intégré**.
 
-En ligne de commande :
+### PC — Linux / macOS (outils shell)
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File app\scripts\odin-push-rom.ps1 -Path "E:\Extracted ROMs\Zelda BOTW"
-powershell -NoProfile -ExecutionPolicy Bypass -File app\scripts\odin-bench.ps1
+Pas d'interface graphique native ici : `odindrop` en ligne de commande fait la même chose avec
+`adb`, `tar` et `python3` :
+
+```sh
+odindrop list                         # jeux présents sur la console + appareil connecté
+odindrop push "Zelda BOTW" --dest /sdcard/Roms
+odindrop bench                        # 600 petits fichiers, SD vs interne
+```
+
+### Android — réception pilotée à la manette
+
+L'app Android **reçoit** les archives : elle démarre un serveur HTTP (port 8787) et extrait le flux
+`tar` directement dans `/sdcard/Roms` (ou la microSD). Elle est pensée pour être lancée sur la
+console elle-même :
+
+- navigation **D-pad / stick / A / B**, onglets **L1 / R1** (Réception / Jeux), **Start** =
+  démarrer/arrêter le serveur ;
+- écran Réception : adresse à taper sur le PC, journal des transferts en direct ;
+- écran Jeux : liste des jeux présents avec nombre de fichiers et taille, espace libre ;
+- page web intégrée (`http://<ip-console>:8787/`) : formulaire d'envoi depuis n'importe quel
+  navigateur du réseau (bureau, tablette, autre console).
+
+Côté PC ou Mac, l'envoi se fait en une ligne :
+
+```sh
+curl -f --data-binary @jeu.tar http://192.168.0.188:8787/upload/jeu.tar
+# ou sans archive préalable
+tar -cf - "Zelda BOTW" | curl --data-binary @- http://192.168.0.188:8787/upload/Zelda.tar
 ```
 
 ## Chiffres
@@ -61,7 +85,7 @@ Android d'extraction parallèle, reprise et vérification.
 
 - [Architecture](docs/architecture.md) — UI, thèmes, protocoles, choix techniques
 - [Benchmarks](docs/benchmarks.md) — mesures et protocole
-- [Protocoles](docs/protocols.md) — HTTP, adb, tunnel USB, pare-feu
+- [Protocoles](docs/protocols.md) — HTTP, adb, tunnel USB, pare-feu, serveur Android
 
 ## Licence
 

@@ -19,6 +19,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $adb = Join-Path $root '.tools\platform-tools\adb.exe'
+if (-not (Test-Path -LiteralPath $adb)) {
+    $cand = @(
+        (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'),
+        (Join-Path $env:ProgramFiles 'platform-tools\adb.exe')
+    )
+    foreach ($p in $cand) { if (Test-Path -LiteralPath $p) { $adb = $p; break } }
+    if (-not (Test-Path -LiteralPath $adb)) {
+        $sysAdb = Get-Command adb -ErrorAction SilentlyContinue
+        if ($sysAdb) { $adb = $sysAdb.Source }
+    }
+}
 $pushScript = Join-Path $PSScriptRoot 'odin-push-rom.ps1'
 $configFile = Join-Path $PSScriptRoot 'rom-roots.txt'
 $cacheFile = Join-Path $PSScriptRoot 'rom-cache.json'
@@ -32,10 +43,15 @@ if ($Roots.Count -eq 0) {
         $Roots = @('E:\Extracted ROMs', 'E:\ROM Yuzu', 'E:\ROM MAJ')
     }
 }
+$script:Roots = @($Roots)
 
 # ---------------------------------------------------------------- adb / device
 function Invoke-Adb {
     param([string[]]$AdbArgs)
+    if (-not (Test-Path -LiteralPath $adb)) {
+        $script:adbExit = 127
+        return @('adb introuvable : installe platform-tools ou place-le dans .tools\platform-tools')
+    }
     $ErrorActionPreference = 'Continue'
     $out = & $adb @AdbArgs 2>&1
     $script:adbExit = $LASTEXITCODE
@@ -219,6 +235,8 @@ public class OdinNative {
     }
 }
 "@ -ErrorAction SilentlyContinue
+
+
 
 $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -463,6 +481,37 @@ $xaml = @'
       </Setter>
     </Style>
 
+    <Style x:Key="DarkSlider" TargetType="Slider">
+      <Setter Property="Height" Value="20"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Grid VerticalAlignment="Center" Background="Transparent">
+              <Border Height="5" CornerRadius="2.5" Background="#3A3448"/>
+              <Track x:Name="PART_Track" VerticalAlignment="Center">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Command="Slider.DecreaseLarge" Opacity="0" Focusable="False"/>
+                </Track.DecreaseRepeatButton>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Command="Slider.IncreaseLarge" Opacity="0" Focusable="False"/>
+                </Track.IncreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb Width="16" Height="16">
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb">
+                        <Ellipse Fill="{DynamicResource Accent}" Stroke="#221F2A" StrokeThickness="2"/>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
   </Window.Resources>
 
   <Grid>
@@ -499,7 +548,7 @@ $xaml = @'
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
 
-    <Border Grid.Column="0" Background="{DynamicResource Sidebar}">
+    <Border x:Name="SidebarBorder" Grid.Column="0" Background="{DynamicResource Sidebar}">
       <Grid Margin="14,18,14,14">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
@@ -540,7 +589,7 @@ $xaml = @'
         </StackPanel>
 
         <TextBlock Grid.Row="1" Text="CONNEXION" FontSize="9.5" Foreground="{DynamicResource TextMuted}" Margin="8,0,0,8"/>
-        <Border Grid.Row="2" Background="{DynamicResource Panel}" CornerRadius="11" Padding="13,11" Margin="0,0,0,22">
+        <Border x:Name="DeviceCard" Grid.Row="2" Background="{DynamicResource Panel}" CornerRadius="11" Padding="13,11" Margin="0,0,0,22">
           <StackPanel>
             <StackPanel Orientation="Horizontal">
               <Ellipse x:Name="DeviceDot" Width="8" Height="8" Fill="#7BD88F" VerticalAlignment="Center" Margin="0,0,9,0"/>
@@ -679,6 +728,20 @@ $xaml = @'
                 <RadioButton x:Name="BackdropSolid" GroupName="Backdrop" Style="{StaticResource OptPill}" Content="Solide" Tag="solid"/>
               </StackPanel>
 
+              <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                  <TextBlock Text="Opacité des panneaux" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                  <Slider x:Name="OpacitySlider" Style="{StaticResource DarkSlider}" Minimum="20" Maximum="100"
+                          Value="72" Margin="0,6,0,0"/>
+                </StackPanel>
+                <TextBlock x:Name="OpacityValue" Grid.Column="1" Text="72 %" FontSize="13" FontWeight="SemiBold"
+                           VerticalAlignment="Center" MinWidth="46" TextAlignment="Right"/>
+              </Grid>
+
               <Border Height="1" Background="#1FFFFFFF" Margin="0,16,0,14"/>
 
               <TextBlock Text="Couleur d'accent" FontSize="12.5" FontWeight="SemiBold"/>
@@ -786,7 +849,8 @@ $script:destBox = Ui 'DestBox'
 $settingsFile = Join-Path $PSScriptRoot 'odin-ui-settings.json'
 $script:settings = [ordered]@{
     accent   = '#BBA8EA'
-    backdrop = 'mica'
+    backdrop = 'acrylic'
+    opacity  = '72'
     protocol = 'http'
     dest     = '/storage/EFDF-69C9/Roms'
 }
@@ -816,9 +880,26 @@ $script:accents = @(
 
 $script:glass = $true
 
+# Les surfaces (Sidebar, Panel, CardBg, CardHover) sont peintes par code : pas de
+# DynamicResource possible sur une propriete affectee localement. On memorise les
+# elements pour pouvoir changer l'opacite a chaud.
+$script:surfaces = @{ Sidebar = @() ; Panel = @() ; CardBg = @() ; CardHover = @() ; CardSelected = @() }
+
 function Set-Brush {
     param([string]$Key, [System.Windows.Media.Color]$Color)
-    $window.Resources[$Key] = [System.Windows.Media.SolidColorBrush]::new($Color)
+    $b = [System.Windows.Media.SolidColorBrush]::new($Color)
+    $window.Resources[$Key] = $b
+    foreach ($el in @($script:surfaces[$Key])) {
+        if ($el -ne $null) { try { $el.Background = $b } catch { } }
+    }
+}
+
+function Register-Surface {
+    param([string]$Key, $Element, [System.Windows.Media.Color]$Color)
+    $b = $window.Resources[$Key]
+    if ($b -eq $null) { $b = [System.Windows.Media.SolidColorBrush]::new($Color) ; $window.Resources[$Key] = $b }
+    $Element.Background = $b
+    $script:surfaces[$Key] = @($script:surfaces[$Key]) + $Element
 }
 
 function Set-Surfaces {
@@ -829,18 +910,53 @@ function Set-Surfaces {
         Set-Brush 'Panel' ([System.Windows.Media.Color]::FromRgb(38, 34, 48))
         Set-Brush 'CardBg' ([System.Windows.Media.Color]::FromRgb(49, 44, 60))
         Set-Brush 'CardHover' ([System.Windows.Media.Color]::FromRgb(58, 52, 71))
+        return
     }
-    else {
-        Set-Brush 'Sidebar' ([System.Windows.Media.Color]::FromArgb(227, 33, 29, 42))
-        Set-Brush 'Panel' ([System.Windows.Media.Color]::FromArgb(204, 38, 34, 48))
-        Set-Brush 'CardBg' ([System.Windows.Media.Color]::FromArgb(217, 49, 44, 60))
-        Set-Brush 'CardHover' ([System.Windows.Media.Color]::FromArgb(230, 58, 52, 71))
+    $pct = 72
+    try { $pct = [double]$script:settings.opacity } catch { }
+    if ($pct -lt 20) { $pct = 20 }
+    if ($pct -gt 100) { $pct = 100 }
+    # 0 = totalement transparent (le flou DWM se voit), 100 = opaque.
+    $p = $pct / 100.0
+    $q = [Math]::Pow($p, 2.2)
+    $aSide = [int]([Math]::Round(16 + 239 * $q))
+    $aPanel = [int]([Math]::Round(10 + 245 * $q))
+    $aCard = [int]([Math]::Round(14 + 241 * $q))
+    $aHover = [int]([Math]::Round(28 + 227 * $q))
+    Set-Brush 'Sidebar' ([System.Windows.Media.Color]::FromArgb($aSide, 33, 29, 42))
+    Set-Brush 'Panel' ([System.Windows.Media.Color]::FromArgb($aPanel, 38, 34, 48))
+    Set-Brush 'CardBg' ([System.Windows.Media.Color]::FromArgb($aCard, 49, 44, 60))
+    Set-Brush 'CardHover' ([System.Windows.Media.Color]::FromArgb($aHover, 58, 52, 71))
+    Set-Brush 'RowHover' ([System.Windows.Media.Color]::FromArgb([int](40 + 190 * $q), 51, 46, 63))
+    Set-Brush 'CardSelected' ([System.Windows.Media.Color]::FromArgb([int](60 + 195 * $q), 56, 49, 72))
+}
+
+# S'execute a la fin du script une fenetre construite : enregistre les grosses surfaces.
+function Init-Surfaces {
+    $sb = $window.FindName('SidebarBorder')
+    if ($sb -ne $null) { $sb.Background = $window.Resources['Sidebar'] }
+    $dc = $window.FindName('DeviceCard')
+    if ($dc -ne $null) { $dc.Background = $window.Resources['Panel'] }
+}
+
+function ConvertTo-HexColor {
+    param([string]$Hex)
+    if ($Hex -is [System.Windows.Media.Color]) { return $Hex }
+    $s = "$Hex".Trim()
+    if ($s -match '^#([0-9A-Fa-f]{6})$') {
+        $n = [Convert]::ToInt32($Matches[1], 16)
+        return [System.Windows.Media.Color]::FromRgb(($n -shr 16) -band 0xFF, ($n -shr 8) -band 0xFF, $n -band 0xFF)
     }
+    if ($s -match '^#([0-9A-Fa-f]{8})$') {
+        $n = [Convert]::ToUInt32($Matches[1], 16)
+        return [System.Windows.Media.Color]::FromArgb(($n -shr 24) -band 0xFF, ($n -shr 16) -band 0xFF, ($n -shr 8) -band 0xFF, $n -band 0xFF)
+    }
+    return [System.Windows.Media.Color]::FromRgb(187, 168, 234)
 }
 
 function Set-Accent {
     param([string]$Hex)
-    $col = [System.Windows.Media.ColorConverter]::ConvertFromString($Hex)
+    $col = ConvertTo-HexColor $Hex
     $soft = [System.Windows.Media.Color]::FromArgb(255,
         [Math]::Round($col.R * 0.78), [Math]::Round($col.G * 0.75), [Math]::Round($col.B * 0.92))
     Set-Brush 'Accent' ([System.Windows.Media.Color]::FromRgb($col.R, $col.G, $col.B))
@@ -878,34 +994,65 @@ function Apply-Backdrop {
     }
 }
 
+$script:accentButtons = @()
+
 function New-AccentSwatch {
     param([string]$Hex, [string]$Name)
-    $bd = New-Object System.Windows.Controls.Border
-    $bd.Tag = $Hex
-    $bd.ToolTip = $Name
-    $bd.Width = 26; $bd.Height = 26
-    $bd.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
-    $bd.CornerRadius = [System.Windows.CornerRadius]::new(13)
-    $bd.Cursor = 'Hand'
-    $bd.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString($Hex))
-    $bd.BorderThickness = [System.Windows.Thickness]::new(2)
-    $bd.BorderBrush = [System.Windows.Media.Brushes]::Transparent
-    $bd.Add_MouseLeftButtonUp({
-            $script:settings.accent = $s.Tag
-            Set-Accent $s.Tag
-            foreach ($other in $script:accentButtons) {
-                if ($other -ne $s) { $other.BorderBrush = [System.Windows.Media.Brushes]::Transparent }
-            }
-            $s.BorderBrush = $window.Resources['TextPrimary']
+    # Bouton WPF (pas Border) : clavier, UI Automation et clic souris fonctionnent.
+    $btn = New-Object System.Windows.Controls.Button
+    $btn.Tag = $Hex
+    $btn.ToolTip = $Name
+    $btn.Width = 34; $btn.Height = 34
+    $btn.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+    $btn.Cursor = 'Hand'
+    $btn.Focusable = $false
+    $tpl = New-Object System.Windows.Controls.ControlTemplate([System.Windows.Controls.Button])
+    $tpl.TargetType = [System.Windows.Controls.Button]
+    $parts = [System.Windows.Markup.XamlReader]::Parse(@'
+<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 TargetType="Button">
+  <Grid Background="Transparent">
+    <Border x:Name="ring" CornerRadius="17" Background="Transparent" BorderThickness="2" BorderBrush="Transparent"/>
+    <Border x:Name="dot" Width="24" Height="24" CornerRadius="12" Background="{TemplateBinding Background}"/>
+  </Grid>
+</ControlTemplate>
+'@)
+    $btn.Template = $parts
+    $btn.Background = [System.Windows.Media.SolidColorBrush]::new((ConvertTo-HexColor $Hex))
+    $onClick = {
+        param($s, $e)
+        try {
+            $Hex = [string]$s.Tag
+            $script:settings.accent = $Hex
+            Set-Accent $Hex
+            Select-AccentRing $s
             Save-Settings
-        })
-    return $bd
+        }
+        catch {
+            try { Add-Log ('Accent : ' + $_.Exception.Message) } catch { }
+        }
+    }
+    $btn.Tag = $Hex
+    $btn.Add_Click($onClick)
+    return $btn
+}
+
+function Select-AccentRing {
+    param($Keep)
+    foreach ($other in @($script:accentButtons)) {
+        if ($null -eq $other) { continue }
+        $ring = $null
+        try { $ring = $other.Template.FindName('ring', $other) } catch { }
+        if ($null -eq $ring) { continue }
+        if ($other -eq $Keep) { $ring.BorderBrush = $window.Resources['TextPrimary'] }
+        else { $ring.BorderBrush = [System.Windows.Media.Brushes]::Transparent }
+    }
 }
 
 $script:ui = @()
 $script:currentDevice = $dev
-$script:accentButtons = @()
-$script:page = 'library'
+
 
 function Add-Log {
     param([string]$Message)
@@ -955,7 +1102,12 @@ function New-Chip {
 function Set-CardSelected {
     param($Card, $Check)
     if ($Check.IsChecked) {
-        $Card.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(56, 49, 72))
+        $sel = $window.Resources['CardSelected']
+        if ($sel -eq $null -or $sel.IsFrozen) {
+            $sel = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(235, 56, 49, 72))
+            $window.Resources['CardSelected'] = $sel
+        }
+        $Card.Background = $sel
         $Card.BorderBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(120, 105, 170))
     }
     else {
@@ -972,6 +1124,8 @@ function New-GameCard {
     $card.Width = 400
     $card.Height = 96
     $card.Margin = [System.Windows.Thickness]::new(0, 0, 14, 14)
+    $card.Add_MouseEnter({ param($s, $e) if (-not $s.Tag.IsChecked) { $s.Background = $window.Resources['CardHover'] } })
+    $card.Add_MouseLeave({ param($s, $e) if (-not $s.Tag.IsChecked) { $s.Background = $window.Resources['CardBg'] } })
 
     $grid = New-Object System.Windows.Controls.Grid
     $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = [System.Windows.GridLength]::new(0, [System.Windows.GridUnitType]::Auto)
@@ -996,6 +1150,7 @@ function New-GameCard {
     $iconBox.Width = 36; $iconBox.Height = 36
     $iconBox.CornerRadius = [System.Windows.CornerRadius]::new(10)
     $iconBox.Background = $window.Resources['IconBg']
+
     $iconBox.VerticalAlignment = 'Center'
     $iconBox.Margin = [System.Windows.Thickness]::new(0, 0, 13, 0)
     $glyph = New-Glyph -Code $(if ($Item.IsDir) { 0xE8B7 } else { 0xE7C3 }) -Size 16
@@ -1051,6 +1206,7 @@ function New-GameCard {
             if (-not $inCheck) { $s.Tag.IsChecked = -not $s.Tag.IsChecked }
         })
 
+    $script:surfaces.CardBg = @($script:surfaces.CardBg) + $card
     $script:ui += [pscustomobject]@{ Item = $Item ; Card = $card ; Check = $chk ; Chip = $chip }
     return $card
 }
@@ -1086,11 +1242,17 @@ function Refresh-List {
     }
 
     $script:rootsPanel.Children.Clear()
-    foreach ($r in $Roots) {
+    foreach ($r in @($script:Roots)) {
         $row = New-Object System.Windows.Controls.Border
         $row.CornerRadius = [System.Windows.CornerRadius]::new(8)
-        $row.Padding = [System.Windows.Thickness]::new(10, 7, 10, 7)
+        $row.Padding = [System.Windows.Thickness]::new(10, 6, 6, 6)
         $row.Background = [System.Windows.Media.Brushes]::Transparent
+        $row.Tag = $false
+        $grid = New-Object System.Windows.Controls.Grid
+        $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
+        $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = [System.Windows.GridLength]::new(0, [System.Windows.GridUnitType]::Auto)
+        $grid.ColumnDefinitions.Add($c0); $grid.ColumnDefinitions.Add($c1)
+
         $sp = New-Object System.Windows.Controls.StackPanel
         $sp.Orientation = 'Horizontal'
         $g = New-Glyph -Code 0xE8B7 -Size 12
@@ -1101,16 +1263,37 @@ function Refresh-List {
         $tb.FontSize = 10.5
         $tb.Foreground = $window.Resources['TextSecondary']
         $tb.TextTrimming = 'CharacterEllipsis'
+        $tb.ToolTip = $r
         $sp.Children.Add($g) | Out-Null
         $sp.Children.Add($tb) | Out-Null
-        $row.Child = $sp
-        $row.Add_MouseEnter({ param($s, $e) $s.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(51, 46, 63)) })
-        $row.Add_MouseLeave({ param($s, $e) $s.Background = [System.Windows.Media.Brushes]::Transparent })
+        [System.Windows.Controls.Grid]::SetColumn($sp, 0)
+        $grid.Children.Add($sp) | Out-Null
+
+        $del = New-Object System.Windows.Controls.Button
+        $del.Style = $window.Resources['CaptionBtn']
+        $del.Width = 24; $del.Height = 24
+        $del.FontSize = 9
+        $del.Content = [string][char]0xE711
+        $del.ToolTip = 'Retirer ce dossier'
+        $del.Tag = $r
+        $del.Add_Click({
+                param($s, $e)
+                $script:Roots = @($script:Roots | Where-Object { $_ -ne $s.Tag })
+                Set-Content -LiteralPath $configFile -Value @($script:Roots) -Encoding UTF8
+                Add-Log ("Dossier retire : " + $s.Tag)
+                Refresh-List
+            })
+        [System.Windows.Controls.Grid]::SetColumn($del, 1)
+        $grid.Children.Add($del) | Out-Null
+
+        $row.Child = $grid
+        $row.Add_MouseEnter({ param($s, $e) $s.Tag = $true ; $s.Background = $window.Resources['RowHover'] })
+        $row.Add_MouseLeave({ param($s, $e) $s.Tag = $false ; $s.Background = [System.Windows.Media.Brushes]::Transparent })
         $script:rootsPanel.Children.Add($row) | Out-Null
     }
 
     Set-Status 'Analyse des dossiers...'
-    $script:items = @(Get-RomItems -SearchRoots $Roots -Status { param($m) Set-Status $m })
+    $script:items = @(Get-RomItems -SearchRoots $script:Roots -Status { param($m) Set-Status $m })
     Save-Cache $script:cache
 
     foreach ($it in $script:items) {
@@ -1264,15 +1447,36 @@ $timer.Start()
 (Ui 'ClearBtn').Add_Click({
     foreach ($e in $script:ui) { $e.Check.IsChecked = $false }
 })
-(Ui 'AddRootBtn').Add_Click({
-    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dlg.Description = 'Choisis un dossier contenant des ROMs'
-    if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-        if ($Roots -notcontains $dlg.SelectedPath) { $Roots += $dlg.SelectedPath }
-        Set-Content -LiteralPath $configFile -Value @($Roots) -Encoding UTF8
-        Refresh-List
+function Add-RootPaths {
+    param([string[]]$Paths)
+    $added = 0
+    foreach ($p in @($Paths)) {
+        if ([string]::IsNullOrWhiteSpace($p)) { continue }
+        $clean = $p.TrimEnd('\')
+        if (@($script:Roots) -notcontains $clean) {
+            $script:Roots = @(@($script:Roots) + $clean)
+            Add-Log ("Dossier ajoute : " + $clean)
+            $added++
+        }
+        else {
+            Add-Log ("Deja dans la liste : " + $clean)
+        }
     }
-})
+    if ($added -gt 0) {
+        Set-Content -LiteralPath $configFile -Value @($script:Roots) -Encoding UTF8
+        Add-Log ("{0} dossier(s) surveille(s) au total" -f @($script:Roots).Count)
+    }
+    Refresh-List
+}
+
+(Ui 'AddRootBtn').Add_Click({
+        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dlg.Description = 'Choisis un dossier contenant des ROMs'
+        $dlg.ShowNewFolderButton = $true
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            Add-RootPaths -Paths @($dlg.SelectedPath)
+        }
+    })
 (Ui 'LogToggle').Add_MouseLeftButtonUp({
         $box = $script:logBox
         if ($box.Visibility -eq 'Visible') {
@@ -1347,7 +1551,7 @@ foreach ($a in $script:accents) {
     $script:accentButtons += $sw
 }
 foreach ($b in $script:accentButtons) {
-    if ($b.Tag -eq $script:settings.accent) { $b.BorderBrush = $window.Resources['TextPrimary'] }
+    if ($b.Tag -eq $script:settings.accent) { Select-AccentRing $b }
 }
 
 function Set-BackdropChoice {
@@ -1365,6 +1569,31 @@ foreach ($rb in @((Ui 'BackdropMica'), (Ui 'BackdropAcrylic'), (Ui 'BackdropSoli
             Set-BackdropChoice $s.Tag
         })
 }
+
+# opacite des panneaux
+$opInit = 72
+try { $opInit = [double]$script:settings.opacity } catch { }
+if ($opInit -lt 20 -or $opInit -gt 100) { $opInit = 72 }
+(Ui 'OpacitySlider').Value = $opInit
+(Ui 'OpacityValue').Text = ('{0} %' -f [int][Math]::Round($opInit))
+$opTimer = New-Object System.Windows.Threading.DispatcherTimer
+$opTimer.Interval = [TimeSpan]::FromMilliseconds(120)
+$opTimer.Add_Tick({
+        $opTimer.Stop()
+        Save-Settings
+    })
+$script:opReady = $false
+(Ui 'OpacitySlider').Add_ValueChanged({
+        param($s, $e)
+        if (-not $script:opReady) { return }
+        $v = [int][Math]::Round($s.Value)
+        (Ui 'OpacityValue').Text = ('{0} %' -f $v)
+        $script:settings.opacity = "$v"
+        if ($script:settings.backdrop -ne 'solid') { Set-Surfaces -Solid $false }
+        $opTimer.Stop()
+        $opTimer.Start()
+    })
+$script:opReady = $true
 
 function Set-ProtocolChoice {
     param([string]$Proto)
@@ -1437,6 +1666,7 @@ $window.Add_Closed({
     })
 
 # ---------------------------------------------------------------- demarrage
+Init-Surfaces
 Set-Accent $script:settings.accent
 Set-ProtocolChoice $script:settings.protocol
 $script:destBox.Text = $script:settings.dest

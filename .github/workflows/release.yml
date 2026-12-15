@@ -1,0 +1,123 @@
+name: OdinDrop Beta
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ---------------------------------------------------------------- Windows
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Publish exe portable (win-x64, self-contained)
+        run: >
+          dotnet publish app/OdinDrop.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:PublishReadyToRun=true -p:DebugType=none
+          -o out/win
+      - name: Telecharger platform-tools (adb)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile pt.zip
+          Expand-Archive pt.zip -DestinationPath pt
+          New-Item -ItemType Directory -Force -Path out/win/.tools | Out-Null
+          Copy-Item pt/platform-tools out/win/.tools/platform-tools -Recurse
+      - name: Zip Windows
+        shell: pwsh
+        run: |
+          Copy-Item README.md out/win/README.md
+          Copy-Item app/README.md out/win/README-app.md
+          Compress-Archive -Path out/win/* -DestinationPath OdinDrop-windows-x64.zip
+
+  # ---------------------------------------------------------------- Linux + macOS (outils shell)
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux
+          - os: macos-latest
+            name: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verifier la syntaxe sh
+        run: |
+          sh -n app/odindrop.sh
+          sh -n app/install.sh
+      - name: Paquet
+        run: |
+          mkdir -p out/OdinDrop
+          cp -R app/scripts app/odindrop.sh app/install.sh app/icons out/OdinDrop/
+          cp README.md out/OdinDrop/README.md
+          chmod +x out/OdinDrop/odindrop.sh out/OdinDrop/install.sh out/OdinDrop/scripts/*
+          tar -czf OdinDrop-${{ matrix.name }}.tar.gz -C out OdinDrop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OdinDrop-${{ matrix.name }}
+          path: OdinDrop-${{ matrix.name }}.tar.gz
+
+  # ---------------------------------------------------------------- Android (apk debug)
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Ecrire local.properties
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > android/local.properties
+      - name: Build apk debug
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --console=plain
+      - name: Renommer
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk OdinDrop-android-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OdinDrop-android
+          path: OdinDrop-android-debug.apk
+
+  # ---------------------------------------------------------------- Release
+  release:
+    needs: [ windows, unix, android ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Notes de version
+        run: |
+          cat > notes.md <<'EOF'
+          ## OdinDrop Beta
+
+          - **Windows** : `OdinDrop-windows-x64.zip` -> dezipper, lancer `OdinDrop.exe` (adb inclus dans `.tools/`).
+          - **Linux / macOS** : `OdinDrop-linux.tar.gz` / `OdinDrop-macos.tar.gz` -> `tar xzf`, puis `./install.sh` et `odindrop`.
+          - **Android** : `OdinDrop-android-debug.apk` -> `adb install -r OdinDrop-android-debug.apk` ou transferer sur la console.
+
+          Cote console (app Android) : lance l'app, le serveur ecoute sur `http://<ip-console>:8787`.
+          Depuis un PC : `curl -f --data-binary @jeu.tar http://<ip-console>:8787/upload/jeu.tar`.
+          EOF
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: notes.md
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            OdinDrop-windows-x64.zip
+            OdinDrop-linux.tar.gz
+            OdinDrop-macos.tar.gz
+            OdinDrop-android-debug.apk

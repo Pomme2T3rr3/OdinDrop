@@ -1,4 +1,4 @@
-# Odin bench - mesure le debit reseau et la vitesse d'ecriture sur la console.
+﻿# Odin bench - mesure le debit reseau et la vitesse d'ecriture sur la console.
 #
 #   .\scripts\odin-bench.ps1                      (console detectee automatiquement)
 #   .\scripts\odin-bench.ps1 -Device 192.168.0.188:5555
@@ -21,10 +21,25 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $adb = Join-Path $root '.tools\platform-tools\adb.exe'
+if (-not (Test-Path -LiteralPath $adb)) {
+    $cand = @(
+        (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'),
+        (Join-Path $env:ProgramFiles 'platform-tools\adb.exe')
+    )
+    foreach ($p in $cand) { if (Test-Path -LiteralPath $p) { $adb = $p; break } }
+    if (-not (Test-Path -LiteralPath $adb)) {
+        $sysAdb = Get-Command adb -ErrorAction SilentlyContinue
+        if ($sysAdb) { $adb = $sysAdb.Source }
+    }
+}
 $script:adbExit = 0
 
 function Invoke-Adb {
     param([string[]]$AdbArgs)
+    if (-not (Test-Path -LiteralPath $adb)) {
+        $script:adbExit = 127
+        return @('adb introuvable : installe platform-tools ou place-le dans .tools\platform-tools')
+    }
     $ErrorActionPreference = 'Continue'
     $out = & $adb @AdbArgs 2>&1
     $script:adbExit = $LASTEXITCODE

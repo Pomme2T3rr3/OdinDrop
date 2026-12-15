@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>OdinDrop</AssemblyName>
+    <RootNamespace>OdinDrop</RootNamespace>
+    <ApplicationIcon>Resources\odindrop.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Product>OdinDrop</Product>
+    <Company>Pomme2T3rr3</Company>
+    <Description>Gestionnaire de ROMs pour console portable (transfert tar/HTTP, benchmark)</Description>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <NoWarn>$(NoWarn);KV3001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="scripts\*.ps1" LogicalName="OdinDrop.app.scripts.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
