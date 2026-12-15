@@ -6,6 +6,8 @@ fichiers depuis Android** avec une interface pilotable à la manette.
 
 ![Bibliothèque](docs/screenshots/library.png)
 
+![Android, interface manette](docs/screenshots/android.png)
+
 OdinDrop n'envoie pas les ROMs fichier par fichier : il fabrique **une archive `tar`** et l'extrait
 en flux. Résultat mesuré : **60 Mo/s** sur Wi-Fi 5 GHz, contre 26 Mo/s avec `adb push`.
 
