@@ -142,10 +142,14 @@ class MainActivity : Activity() {
             for (h in hosts) {
                 pool.execute {
                     try {
-                        val c = ServerClient(h, 8787)
-                        c.timeoutMs = 120
-                        val info = c.ping()
-                        if (info != null && info.running) synchronized(found) { found.add(h to 8787) }
+                        var ok = false
+                        for (port in intArrayOf(8787, 8788, 8789, 8790, 8791, 8792)) {
+                            val c = ServerClient(h, port)
+                            c.timeoutMs = 120
+                            val info = c.ping()
+                            if (info != null && info.running) { synchronized(found) { found.add(h to port) }; ok = true; break }
+                        }
+                        if (!ok) { /* rien sur ce port */ }
                     } catch (_: Exception) { } finally { latch.countDown() }
                 }
             }
@@ -155,7 +159,7 @@ class MainActivity : Activity() {
                 var added = 0
                 for ((h, p) in found) {
                     if (sources.none { it.host == h && it.port == p }) {
-                        val label = if (h == "192.168.0.188") "Console $h" else "PC $h"
+                        val label = (if (h == "192.168.0.188") "Console $h" else "PC $h") + (if (p == 8787) "" else ":$p")
                         sources.add(Source(label, 1, h, p))
                         val remote = ArrayList<SourceStore.Source>()
                         for (s in sources) if (s.kind == 1) remote.add(SourceStore.Source(s.label, s.host, s.port))

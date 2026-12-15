@@ -175,20 +175,94 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
+class ReuseServer(ThreadingHTTPServer):
+    # Windows : PAS de SO_REUSEADDR (il autoriserait deux serveurs sur le meme port sans erreur)
+    allow_reuse_address = False
+    daemon_threads = True
+
+
+def make_server(port):
+    """Cree le serveur sur 0.0.0.0:port. Leve OSError si le port est deja pris."""
+    return ReuseServer(("0.0.0.0", port), Handler)
+
+
+def find_free_port(start, tries=10):
+    """Le port demande est pris (autre serveur, instance precedente...) : on essaie les suivants."""
+    for p in range(start, start + tries):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s.bind(("0.0.0.0", p))
+            finally:
+                s.close()
+            return p
+        except OSError:
+            continue
+    return None
+
+
+def port_owner(port):
+    """Nom du processus qui tient le port (indicatif), si Windows le permet."""
+    try:
+        import subprocess
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=4).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[1].endswith(f":{port}") and parts[3] == "LISTENING":
+                pid = parts[4]
+                try:
+                    t = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                                       capture_output=True, text=True, timeout=4).stdout.strip()
+                    if t:
+                        return t.split(",")[0].strip('"')
+                except Exception:
+                    pass
+                return f"PID {pid}"
+    except Exception:
+        pass
+    return "inconnu"
+
+
 def main():
     ap = argparse.ArgumentParser(description="OdinDrop - serveur de bibliotheque PC")
     ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--no-fallback", action="store_true", help="echouer si le port est pris (pas de port de repli)")
     ap.add_argument("--roots", default="", help="dossiers separes par ';'")
     a = ap.parse_args()
     Handler.roots = load_roots(a.roots)
-    Handler.port = a.port
+    port = a.port
+    srv = None
+    try:
+        try:
+            srv = make_server(port)
+        except OSError as e:
+            owner = port_owner(port)
+            print(f"[odin-pc] le port {port} est deja utilise ({owner} : {e}).")
+            if a.no_fallback:
+                sys.exit(1)
+            free = find_free_port(port + 1)
+            if free is None:
+                print(f"[odin-pc] aucun port libre entre {port + 1} et {port + 10} : impossible de demarrer.")
+                sys.exit(1)
+            print(f"[odin-pc] port de repli : {free}")
+            port = free
+            srv = make_server(port)
+    except OSError as e:
+        print(f"[odin-pc] impossible de demarrer le serveur : {e}")
+        sys.exit(1)
+
+    Handler.port = port
     print(f"[odin-pc] dossiers : {Handler.roots}")
-    srv = ThreadingHTTPServer(("0.0.0.0", a.port), Handler)
-    print(f"[odin-pc] ecoute sur http://{local_ip()}:{a.port}  (Ctrl+C pour arreter)")
+    print(f"[odin-pc] ecoute sur http://{local_ip()}:{port}  (Ctrl+C pour arreter)")
+    if port != 8787:
+        print(f"[odin-pc] ATTENTION : l'app console cherche le port 8787 par defaut.")
+        print(f"[odin-pc] sur la console : ajoute la source manuellement avec l'adresse {local_ip()}:{port}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\n[odin-pc] arrete")
+    except OSError as e:
+        print(f"[odin-pc] erreur serveur : {e}")
 
 
 if __name__ == "__main__":
