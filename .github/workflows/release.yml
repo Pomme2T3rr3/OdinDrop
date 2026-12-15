@@ -75,7 +75,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      - name: Installe le SDK Android
+        uses: android-actions/setup-android@v3
       - name: Ecrire local.properties
         run: echo "sdk.dir=$ANDROID_SDK_ROOT" > android/local.properties
       - name: Build apk debug
