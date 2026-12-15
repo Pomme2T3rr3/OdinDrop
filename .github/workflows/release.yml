@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verifier la syntaxe sh
         run: |
-          sh -n app/odindrop.sh
+          bash -n app/odindrop.sh
           sh -n app/install.sh
       - name: Paquet
         run: |

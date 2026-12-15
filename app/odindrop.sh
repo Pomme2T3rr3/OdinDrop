@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # OdinDrop - lanceur Linux / macOS (outils en ligne de commande)
 #   odindrop              : liste les jeux et la console connectee
 #   odindrop push <dossier> [--dest /sdcard/Roms] [--methode http|adb] [--ip 192.168.0.188]
