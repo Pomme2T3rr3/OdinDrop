@@ -28,14 +28,27 @@ jobs:
         run: |
           Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile pt.zip
           Expand-Archive pt.zip -DestinationPath pt
-          New-Item -ItemType Directory -Force -Path out/win/.tools | Out-Null
-          Copy-Item pt/platform-tools out/win/.tools/platform-tools -Recurse
+          New-Item -ItemType Directory -Force -Path "$PWD/.tools" | Out-Null
+          Copy-Item pt/platform-tools "$PWD/.tools/platform-tools" -Recurse
       - name: Zip Windows
         shell: pwsh
         run: |
-          Copy-Item README.md out/win/README.md
-          Copy-Item app/README.md out/win/README-app.md
-          Compress-Archive -Path out/win/* -DestinationPath OdinDrop-windows-x64.zip
+          Get-ChildItem out/win | Format-Table Name, Length
+          Compress-Archive -Path out/win/OdinDrop.exe -DestinationPath OdinDrop-windows-x64.zip
+          # ajoute adb + readme a l'archive (Compress-Archive ignore les dossiers caches)
+          $zip = Join-Path $PWD 'OdinDrop-windows-x64.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [IO.Compression.ZipFile]::Open($zip, 'Update')
+          [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Join-Path $PWD 'README.md'), 'README.md') | Out-Null
+          [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Join-Path $PWD 'app/README.md'), 'README-app.md') | Out-Null
+          $pt = Join-Path $PWD '.tools/platform-tools'
+          [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Join-Path $pt 'adb.exe'), '.tools/platform-tools/adb.exe') | Out-Null
+          foreach ($f in 'AdbWinApi.dll','AdbWinUsbApi.dll','fastboot.exe') {
+            $p = Join-Path $pt $f
+            if (Test-Path $p) { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $p, ".tools/platform-tools/$f") | Out-Null }
+          }
+          $z.Dispose()
+          Get-Item $zip | Format-Table Name, Length
 
   # ---------------------------------------------------------------- Linux + macOS (outils shell)
   unix:
