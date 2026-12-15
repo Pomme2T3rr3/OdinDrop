@@ -1,0 +1,9 @@
+# outils locaux
+app/.tools/
+*.exe
+
+# reglages et caches personnels
+app/scripts/odin-ui-settings.json
+app/scripts/rom-cache.json
+app/scripts/rom-roots.txt
+*.log
