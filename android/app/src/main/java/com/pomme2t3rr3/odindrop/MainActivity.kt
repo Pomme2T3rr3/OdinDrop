@@ -436,13 +436,11 @@ class MainActivity : Activity() {
 
     private fun onStartPressed() {
         try {
-            android.util.Log.println(3, "ODKEY", "toggle before running=" + server.isRunning)
             if (server.isRunning) server.stop() else server.start()
             renderSidebar()
-            android.util.Log.println(3, "ODKEY", "after toggle running=" + server.isRunning)
             toast(if (server.isRunning) "Serveur demarre (port 8787)" else "Serveur arrete")
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) android.util.Log.println(6, "ODKEY", "START err: " + e)
+            if (BuildConfig.DEBUG) android.util.Log.println(6, "ODERR", "START: " + e)
         }
     }
 
